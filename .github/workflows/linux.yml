@@ -59,9 +59,9 @@ jobs:
           useradd --create-home packager
           chown -R packager:packager "$stage"
           (cd "$stage" && runuser -u packager -- makepkg)
-          cp "$stage"/*.pkg.tar.zst dist/
+          cp "$stage"/fancy-ai-"$version"-1-x86_64.pkg.tar.zst dist/
           mkdir -p build/arch-check
-          bsdtar -xf dist/*.pkg.tar.zst -C build/arch-check
+          bsdtar -xf dist/fancy-ai-"$version"-1-x86_64.pkg.tar.zst -C build/arch-check
           scripts/smoke-test.sh build/arch-check/usr/bin/fancy.ai
           (cd dist && sha256sum -- *.AppImage *.pkg.tar.zst > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

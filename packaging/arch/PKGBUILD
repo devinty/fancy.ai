@@ -4,6 +4,7 @@ pkgrel=1
 pkgdesc="Offline-first study workspace and mock exam simulator"
 arch=('x86_64')
 license=('MIT')
+options=('!debug')
 depends=('qt6-declarative' 'qt6-imageformats')
 optdepends=('qt6-wayland: native Wayland support')
 makedepends=('cmake' 'ninja' 'gcc')
