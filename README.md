@@ -22,14 +22,15 @@
 
 Download a package and `SHA256SUMS` from the repository’s **Releases** page when a release is available. Run `sha256sum --ignore-missing --check SHA256SUMS` in the download folder before installing.
 
-**AppImage** for x86-64 Linux. The package is built on Arch Linux, and host library compatibility can vary by distribution.
+**AppImage** for x86-64 Arch Linux. This edition uses the system Qt libraries and plugins, so install them first.
 
 ```sh
-chmod +x fancy.ai-x86_64.AppImage
-./fancy.ai-x86_64.AppImage
+sudo pacman -S --needed qt6-declarative qt6-imageformats qt6-wayland
+chmod +x fancy.ai-x86_64-system-qt.AppImage
+./fancy.ai-x86_64-system-qt.AppImage
 ```
 
-If FUSE is unavailable, run `./fancy.ai-x86_64.AppImage --appimage-extract-and-run`.
+If FUSE is unavailable, run `./fancy.ai-x86_64-system-qt.AppImage --appimage-extract-and-run`.
 
 **Arch Linux** users can install the x86-64 package with system Qt:
 

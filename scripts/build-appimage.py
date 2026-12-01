@@ -131,19 +131,52 @@ export LD_LIBRARY_PATH="$appdir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$appdir/usr/bin/fancy.ai" "$@"
 """)
     launcher.chmod(0o755)
+    install_desktop_metadata(appdir)
+
+
+def install_desktop_metadata(appdir):
     shutil.copy2(ROOT / "packaging/fancy.ai.desktop", appdir / "fancy.ai.desktop")
     shutil.copy2(ROOT / "assets/icons/fancy.ai-logo.png", appdir / "fancy.ai.png")
     (appdir / ".DirIcon").symlink_to("fancy.ai.png")
 
 
+
+def make_system_appdir(appdir, executable, runtime_license):
+    """Package only Fancy.ai and use the host's Qt libraries and QML plugins."""
+    binary = appdir / "usr/bin/fancy.ai"
+    binary.parent.mkdir(parents=True)
+    shutil.copy2(executable, binary)
+    subprocess.run(["strip", binary], check=True)
+    license_dir = appdir / "usr/share/licenses/fancy-ai"
+    license_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / "LICENSE", license_dir)
+    for notice in (ROOT / "assets/fonts").glob("*-OFL.txt"):
+        shutil.copy2(notice, license_dir)
+    shutil.copy2(runtime_license, license_dir / "AppImage-runtime.txt")
+    launcher = appdir / "AppRun"
+    launcher.write_text("""#!/bin/sh
+appdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$appdir/usr/bin/fancy.ai" "$@"
+""")
+    launcher.chmod(0o755)
+    install_desktop_metadata(appdir)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build")
-    parser.add_argument("--qtpaths", required=True, help="qtpaths executable from the Qt installation used for the build")
+    parser.add_argument("--qtpaths", help="qtpaths executable from the Qt installation used for the build")
     parser.add_argument("--appimagetool", required=True, type=Path, help="local AppImage packaging tool")
     parser.add_argument("--runtime", required=True, type=Path, help="local type-2 AppImage runtime for the build architecture")
+    parser.add_argument("--system-qt", action="store_true", help="use host Qt instead of bundling its runtime")
+    parser.add_argument("--runtime-license", type=Path, help="upstream runtime notice required with --system-qt")
     parser.add_argument("--arch", default=os.uname().machine)
     options = parser.parse_args()
+    if options.system_qt:
+        if not options.runtime_license or not options.runtime_license.is_file():
+            parser.error("--system-qt requires --runtime-license pointing to the upstream runtime notice")
+    elif not options.qtpaths:
+        parser.error("Bundled mode requires --qtpaths")
     build = options.build_dir.resolve()
     executable = build / "fancy.ai"
     if not executable.is_file():
@@ -161,8 +194,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="appimage-", dir=build) as temporary:
         stage = Path(temporary)
         appdir = stage / "FancyAi.AppDir"
-        make_appdir(appdir, executable, options.qtpaths)
-        candidate = stage / f"fancy.ai-{options.arch}.AppImage"
+        if options.system_qt:
+            make_system_appdir(appdir, executable, options.runtime_license)
+        else:
+            make_appdir(appdir, executable, options.qtpaths)
+        variant = "-system-qt" if options.system_qt else ""
+        candidate = stage / f"fancy.ai-{options.arch}{variant}.AppImage"
         subprocess.run([*command, "--no-appstream", "--runtime-file", str(runtime),
                         "--mksquashfs-opt", "-processors", "--mksquashfs-opt", "4",
                         str(appdir), str(candidate)], env=env, check=True)

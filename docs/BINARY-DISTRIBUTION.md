@@ -7,3 +7,9 @@ Review the redistribution terms for the exact bundled dependencies before upload
 - [Arch Linux package sources and build recipes](https://gitlab.archlinux.org/archlinux/packaging/packages)
 - [Qt source archives](https://download.qt.io/archive/qt/)
 - [AppImage type-2 runtime source and release assets](https://github.com/AppImage/type2-runtime/releases/tag/20251108)
+
+## System Qt AppImage
+
+The public system Qt edition contains the application, desktop integration, and license notices. It uses the host's Qt libraries and plugins. Build it with `scripts/build-appimage.py --system-qt --runtime-license /path/to/runtime/LICENSE --appimagetool /path/to/appimagetool --runtime /path/to/runtime-x86_64`.
+
+The release includes the pinned type-2 runtime sources and build instructions, including the libfuse 3.15.0 and squashfuse 0.5.2 source archives specified by the runtime build recipe.
