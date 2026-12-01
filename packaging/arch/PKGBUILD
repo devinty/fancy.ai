@@ -1,0 +1,24 @@
+pkgname=fancy-ai
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Offline-first study workspace and mock exam simulator"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-declarative' 'qt6-imageformats')
+optdepends=('qt6-wayland: native Wayland support')
+makedepends=('cmake' 'ninja' 'gcc')
+source=("fancy-ai-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cmake -S "fancy-ai-$pkgver" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+}

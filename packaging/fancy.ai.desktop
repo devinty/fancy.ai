@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=fancy.ai
+Comment=Build practice sets and review mock exam results
+Exec=fancy.ai
+Icon=fancy.ai
+Categories=Education;
+Terminal=false
