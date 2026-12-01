@@ -82,7 +82,7 @@ ctest --test-dir build --output-on-failure
 | `tests/` | Scoring and import checks |
 | `packaging/` and `scripts/` | Linux package recipes and build scripts |
 
-GitHub Actions builds, tests, and produces both Linux formats as workflow artifacts. For local AppImage packaging, use [the packaging script](scripts/build-appimage.py) with the same Qt installation used for the build, a verified AppImage tool, and the matching runtime. See [binary distribution notes](docs/BINARY-DISTRIBUTION.md) before redistributing bundled dependencies.
+GitHub Actions builds, tests, and packages Arch Linux artifacts. Maintainers can start an AppImage packaging run manually after reviewing redistribution requirements. For local AppImage packaging, use [the packaging script](scripts/build-appimage.py) with the same Qt installation used for the build, a verified AppImage tool, and the matching runtime. See [binary distribution notes](docs/BINARY-DISTRIBUTION.md) before redistributing bundled dependencies.
 
 ## Contributing and license
 
