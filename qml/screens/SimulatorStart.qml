@@ -19,30 +19,11 @@ Item {
     signal skipChanged(bool enabled)
     signal skipWrongChanged(bool enabled)
 
-    readonly property bool stacked: width < 760
+    readonly property bool stacked: width < Mui.breakpoint.md
     readonly property bool shortWindow: height < 660
 
-    component SessionChip: ExpressiveSurface {
-        id: chip
-        required property string caption
-        required property int symbol
-        readonly property real maximumWidth: Math.max(135, content.width * (screen.stacked ? 0.72 : 0.34))
-        role: "raised"
-        followOpacity: false
-        width: Math.min(maximumWidth, chipRow.implicitWidth + 28)
-        height: screen.shortWindow ? 36 : 47
-        radius: height / 2
-        Accessible.role: Accessible.StaticText
-        Accessible.name: caption
-        RowLayout {
-            id: chipRow
-            anchors.fill: parent
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
-            spacing: 7
-            DockIcon { destination: chip.symbol; ink: Theme.dashboardAccent; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
-            ExpressiveText { text: chip.caption; role: "label"; Layout.fillWidth: true; elide: Text.ElideRight }
-        }
+    component SessionChip: ExpressiveChip {
+        maximumWidth: Math.max(Mui.spacing(17), content.width * (screen.stacked ? 0.72 : 0.34))
     }
 
     component SkipToggle: ExpressiveSwitch {
@@ -57,14 +38,16 @@ Item {
         trackHeight: 28
         contentItem: RowLayout {
             spacing: 10
-            DockIcon {
+            Icon {
+                alignmentTarget: toggleLabel
+                alignmentContext: "switch label"
                 destination: toggle.symbol
                 ink: Theme.dashboardAccent
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 24
+                variant: "action"
             }
             ExpressiveText {
                 Layout.fillWidth: true
+                id: toggleLabel
                 Layout.rightMargin: toggle.indicator.width + 10
                 text: toggle.text
                 font.pixelSize: screen.stacked ? 15 : 18
@@ -219,8 +202,8 @@ Item {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.preferredWidth: Math.min(content.width, 755)
                 implicitHeight: settingsColumn.implicitHeight + 18
-                radius: 25
-                bottomRightRadius: 19
+                radius: AppShape.container
+                bottomRightRadius: AppShape.large
                 ColumnLayout {
                     id: settingsColumn
                     anchors.left: parent.left
@@ -257,7 +240,7 @@ Item {
                     Layout.minimumWidth: 0
                     implicitHeight: screen.stacked ? 53 : 67
                     labelSize: screen.stacked ? 16 : 22
-                    iconSize: screen.stacked ? 20 : 24
+
                     text: screen.pending ? "Resume Test" : "Start Test"
                     symbol: 14
                     filled: true
@@ -270,7 +253,7 @@ Item {
                     Layout.minimumWidth: 0
                     implicitHeight: screen.stacked ? 53 : 67
                     labelSize: screen.stacked ? 16 : 22
-                    iconSize: screen.stacked ? 20 : 24
+
                     text: "Test Settings"
                     symbol: 15
                     onClicked: screen.settings()

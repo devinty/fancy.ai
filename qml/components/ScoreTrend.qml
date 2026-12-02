@@ -20,9 +20,7 @@ Item {
     Accessible.name: "Score trend"
     Accessible.description: hasScores ? "Attempts in chronological order. Use Tab to inspect scores."
                                       : "No scored attempts in this range."
-    onPointsChanged: { pinnedIndex = -1; plot.requestPaint() }
-    onLineColorChanged: plot.requestPaint()
-    onGridColorChanged: plot.requestPaint()
+    onPointsChanged: pinnedIndex = -1
 
     function pointX(index) {
         return leftInset + plotWidth * (points.length < 2 ? 0.5 : index / (points.length - 1))
@@ -32,46 +30,38 @@ Item {
         return verticalInset + plotHeight * (1 - percent / 100)
     }
 
-    Canvas {
-        id: plot
-        anchors.fill: parent
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
-        onPaint: {
-            const ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height)
-            if (chart.plotWidth <= 0 || chart.plotHeight <= 0)
-                return
+    Repeater {
+        model: chart.guides
+        Rectangle {
+            required property int modelData
+            x: chart.leftInset
+            y: chart.pointY(modelData) - height / 2
+            width: chart.plotWidth
+            height: 1
+            color: chart.gridColor
+        }
+    }
 
-            ctx.strokeStyle = chart.gridColor
-            ctx.lineWidth = 1
-            ctx.beginPath()
-            for (const guide of chart.guides) {
-                const y = chart.pointY(guide)
-                ctx.moveTo(chart.leftInset, y)
-                ctx.lineTo(width - chart.rightInset, y)
-            }
-            ctx.stroke()
-
-            // Each x-position is an attempt, and an ungraded attempt breaks the line.
-            ctx.strokeStyle = chart.lineColor
-            ctx.lineWidth = 2.5
-            ctx.lineJoin = "round"
-            ctx.beginPath()
-            let hasPrevious = false
-            chart.points.forEach((point, index) => {
-                if (point.percent === null) {
-                    hasPrevious = false
-                    return
-                }
-                const x = chart.pointX(index), y = chart.pointY(point.percent)
-                if (hasPrevious)
-                    ctx.lineTo(x, y)
-                else
-                    ctx.moveTo(x, y)
-                hasPrevious = true
-            })
-            ctx.stroke()
+    // Plot segments and markers use the same logical coordinates at every display scale.
+    Repeater {
+        model: chart.points
+        Rectangle {
+            required property int index
+            required property var modelData
+            readonly property var previous: chart.points[index - 1]
+            readonly property bool hasSegment: !!previous && previous.percent !== null && modelData.percent !== null
+            readonly property real deltaX: index > 0 ? chart.pointX(index) - chart.pointX(index - 1) : 0
+            readonly property real deltaY: hasSegment ? chart.pointY(modelData.percent) - chart.pointY(previous.percent) : 0
+            visible: hasSegment
+            x: index > 0 ? chart.pointX(index - 1) : 0
+            y: hasSegment ? chart.pointY(previous.percent) - height / 2 : 0
+            width: Math.hypot(deltaX, deltaY)
+            height: 2.5
+            rotation: Math.atan2(deltaY, deltaX) * 180 / Math.PI
+            transformOrigin: Item.Left
+            radius: AppShape.full(width, height)
+            color: chart.lineColor
+            antialiasing: true
         }
     }
 
@@ -109,7 +99,8 @@ Item {
                 Rectangle {
                     width: marker.hovered || marker.visualFocus || chart.pinnedIndex === marker.index ? 12 : 8
                     height: width
-                    radius: width / 2
+                    Behavior on width { enabled: Motion.spatial; MotionSpring {} }
+                    radius: AppShape.full(width, height)
                     anchors.centerIn: parent
                     color: chart.lineColor
                     border.width: marker.visualFocus ? 2 : 0
@@ -131,7 +122,7 @@ Item {
                     secondary: false
                     wrapMode: Text.Wrap
                 }
-                background: ExpressiveSurface { role: "highest"; followOpacity: false; radius: 13 }
+                background: ExpressiveSurface { role: "highest"; followOpacity: false; radius: AppShape.medium }
             }
         }
     }
@@ -142,6 +133,6 @@ Item {
         role: "caption"
         text: "No scored attempts in this range."
         padding: 6
-        background: ExpressiveSurface { followOpacity: false; radius: 10 }
+        background: ExpressiveSurface { followOpacity: false; radius: AppShape.medium }
     }
 }

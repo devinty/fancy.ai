@@ -35,9 +35,9 @@ QtObject {
     readonly property var dashboardChartSegments: [
         dashboardAccent, dashboardCorrect, dashboardPending, dashboardIncorrect, dashboardSkipped
     ]
-    readonly property string dashboardFont: "sans-serif"
-    readonly property int dashboardRadius: 28
-    readonly property int dashboardInnerRadius: 17
+    readonly property string dashboardFont: bodyFamily
+    readonly property int dashboardRadius: AppShape.container
+    readonly property int dashboardInnerRadius: AppShape.large
 
     function mix(base, tint, amount) {
         return Qt.rgba(base.r + (tint.r - base.r) * amount,
@@ -51,33 +51,36 @@ QtObject {
     }
 
     readonly property var typeSize: ({
-        display: 40, headline: 29, title: 22, metric: 34, body: 15, label: 14, caption: 13
+        display: Mui.type("display")[0], headline: Mui.type("headline")[0], title: Mui.type("title")[0],
+        metric: Mui.type("metric")[0], body: Mui.type("body")[0], label: Mui.type("label")[0], caption: Mui.type("caption")[0]
     })
-    readonly property int expressiveGap: 16
-    readonly property int expressiveTouch: 48
+    readonly property int expressiveGap: Mui.spacing(2)
+    readonly property int expressiveTouch: Mui.tabsHeight
 
-    readonly property int spaceExtraSmall: 4
-    readonly property int spaceSmall: 8
-    readonly property int spaceMedium: 12
-    readonly property int fieldHeight: 38
-    readonly property int fieldRadius: 12
-    readonly property int iconMedium: 20
-    readonly property int buttonHeight: 44
-    readonly property int progressHeight: 8
-    readonly property int switchWidth: 42
-    readonly property int switchHeight: 24
-    readonly property int overlayGap: 8
-    readonly property int overlayPadding: 16
-    readonly property int overlayRadius: 22
-    readonly property int controlMotion: reducedMotion ? 0 : duration
-    readonly property color scrim: "#99000000"
+    readonly property int spaceExtraSmall: Mui.spacing(0.5)
+    readonly property int spaceSmall: Mui.spacing(1)
+    readonly property int spaceMedium: Mui.spacing(2)
+    readonly property int fieldHeight: Mui.denseInput
+    readonly property int fieldRadius: AppShape.medium
+    readonly property int iconMedium: Mui.icon
+    readonly property int buttonHeight: Mui.buttonHeight
+    readonly property int progressHeight: Mui.linearHeight
+    readonly property int switchWidth: Mui.switchWidth
+    readonly property int switchHeight: Mui.switchHeight
+    readonly property int overlayGap: Mui.popoverMargin
+    readonly property int overlayPadding: Mui.dialogPadding
+    readonly property int controlMotion: Motion.quick
+    readonly property color scrim: Mui.backdrop
+    readonly property color divider: Qt.rgba(dashboardInk.r, dashboardInk.g, dashboardInk.b, 0.23)
 
     function overlayPosition(preferred, extent, available) {
         return Math.max(overlayGap, Math.min(available - extent - overlayGap, preferred))
     }
 
-    function overlayTone(role) {
-        return mix(dashboardBackground, dashboardContainerHigh, Math.max(0.80, dashboardOpacity(role)))
+    function overlayTone(role, elevation) {
+        const base = mix(dashboardBackground, dashboardContainer, Math.max(0.80, dashboardOpacity(role)))
+        const alpha = elevation < 1 ? 5.11916 * elevation ** 2 : 4.5 * Math.log(elevation + 1) + 2
+        return dark ? mix(base, Qt.rgba(1, 1, 1, 1), alpha / 100) : base
     }
 
     function expressiveSurface(role) {
@@ -91,13 +94,13 @@ QtObject {
         }
     }
 
-    readonly property int materialRadius: 14
+    readonly property int materialRadius: AppShape.large
     readonly property int pillRadius: 999
     readonly property int popupBlur: 14
     function opacityFor(role) { return settings[role] ?? settings.cards }
 
     readonly property FontLoader pixelFont: FontLoader { source: "fonts/PixelifySans.ttf" }
-    readonly property FontLoader bodyFont: FontLoader { source: "fonts/JetBrainsMono.ttf" }
+    readonly property FontLoader bodyFont: FontLoader { source: "fonts/CascadiaMono.ttf" }
     readonly property string pixelFamily: pixelFont.status === FontLoader.Ready ? pixelFont.name : "monospace"
     readonly property string bodyFamily: bodyFont.status === FontLoader.Ready ? bodyFont.name : "monospace"
 
@@ -123,20 +126,20 @@ QtObject {
     readonly property color analyticsBlueEdge: "#688aff"
     readonly property color analyticsChartLine: "#c6a4ff"
     readonly property color analyticsChartFill: "#7755b7"
-    readonly property int analyticsRadius: 17
+    readonly property int analyticsRadius: AppShape.large
     readonly property color simulatorNight: "#0e0f24"
     readonly property color simulatorGlass: "#e9191a35"
     readonly property color simulatorOutline: "#68519c"
     readonly property color simulatorMuted: "#c9bde4"
-    readonly property int simulatorRadius: 20
+    readonly property int simulatorRadius: AppShape.large
     readonly property int simulatorTitle: 46
     readonly property color bankCorrect: "#58ed91"
     readonly property color bankCorrectFill: "#163b30"
     readonly property color bankIncorrect: "#efb0e9"
     readonly property color track: "#30304f"
-    readonly property int radius: 17
+    readonly property int radius: AppShape.large
     readonly property int areaGap: 18
-    readonly property int duration: 175
+    readonly property int duration: Motion.standard
     readonly property int body: 14
     readonly property int caption: 12
 

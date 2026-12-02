@@ -8,21 +8,26 @@ Dialog {
     property Item trigger: null
     property Item body: null
     readonly property bool anchored: trigger !== null
-    readonly property point origin: trigger ? trigger.mapToItem(parent, 0, 0) : Qt.point(0, 0)
-    readonly property real below: origin.y + (trigger?.height ?? 0) + Theme.overlayGap
-
-    x: anchored ? Theme.overlayPosition(origin.x + trigger.width - width, width, parent.width)
-                : (parent.width - width) / 2
-    y: anchored ? Theme.overlayPosition(below + height <= parent.height - Theme.overlayGap
-                                        ? below : origin.y - height - Theme.overlayGap, height, parent.height)
-                : (parent.height - height) / 2
+    OverlayPlacement {
+        id: placement
+        host: dialog.parent
+        anchor: dialog.trigger
+        tracking: dialog.visible
+        panelWidth: dialog.width
+        panelHeight: dialog.height
+        trailing: true
+    }
+    x: placement.x
+    y: placement.y
+    margins: Theme.overlayGap
     implicitHeight: Math.min((parent?.height ?? 0) - 2 * Theme.overlayGap,
                              implicitContentHeight + topPadding + bottomPadding + implicitHeaderHeight + implicitFooterHeight
-                             + (header?.visible ? spacing : 0) + (footer?.visible ? spacing : 0))
+                             + (title.length > 0 ? spacing : 0) + (footer ? spacing : 0))
+    z: Mui.stacking.modal
     focus: true
     modal: !anchored
     dim: modal
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: anchored ? Popup.CloseOnEscape | Popup.CloseOnPressOutside : Popup.CloseOnEscape
     padding: Theme.overlayPadding
     spacing: Theme.spaceSmall
 
@@ -47,10 +52,22 @@ Dialog {
         }
     }
 
-    Overlay.modal: Rectangle { color: Theme.scrim }
+    Connections {
+        target: dialog.trigger
+        function onVisibleChanged() {
+            if (dialog.visible && !dialog.trigger?.visible)
+                dialog.close()
+        }
+    }
+
+    Overlay.modal: Rectangle {
+        color: Theme.scrim
+        Behavior on opacity { NumberAnimation { duration: Motion.quick; easing.type: Motion.easing } }
+    }
     background: ExpressiveSurface {
-        color: Theme.overlayTone(dialog.anchored ? "popups" : "dialogs")
-        radius: Theme.overlayRadius
+        color: Theme.overlayTone(dialog.anchored ? "popups" : "dialogs",
+                                 dialog.anchored ? Mui.overlayElevation.menu : Mui.overlayElevation.dialog)
+        radius: AppShape.clamp(dialog.anchored ? AppShape.extraLarge : AppShape.container, width, height)
         followOpacity: false
     }
     header: ExpressiveText {
@@ -79,14 +96,12 @@ Dialog {
         Binding {
             target: dialog.body
             property: "width"
-            value: viewport.availableWidth
+            value: dialog.availableWidth
             when: dialog.body !== null
         }
     }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.controlMotion }
-    }
-    exit: Transition {
-        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.controlMotion }
-    }
+    transformOrigin: placement.origin
+    Component.onCompleted: scale = Motion.popupScale
+    enter: OverlayMotion {}
+    exit: OverlayMotion { closing: true }
 }

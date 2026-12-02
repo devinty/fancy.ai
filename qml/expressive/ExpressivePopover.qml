@@ -3,27 +3,41 @@ import QtQuick.Controls
 
 Popup {
     id: popover
-    parent: Overlay.overlay
+    readonly property Item overlayHost: Overlay.overlay
+    parent: overlayHost
+    property bool requestedOpen: false
     property Item previousFocus: null
     property Item anchorItem: null
     property bool alignTrailing: false
-    readonly property point origin: anchorItem ? anchorItem.mapToItem(parent, 0, 0) : Qt.point(0, 0)
-    readonly property real below: origin.y + (anchorItem?.height ?? 0) + Theme.overlayGap
-
-    x: anchorItem ? Theme.overlayPosition(origin.x + (alignTrailing ? anchorItem.width - width : 0), width, parent.width)
-                  : (parent.width - width) / 2
-    y: anchorItem ? Theme.overlayPosition(below + height <= parent.height - Theme.overlayGap
-                                          ? below : origin.y - height - Theme.overlayGap, height, parent.height)
-                  : (parent.height - height) / 2
+    property bool handingOff: false
+    OverlayPlacement {
+        id: placement
+        host: popover.overlayHost
+        anchor: popover.anchorItem
+        tracking: popover.visible
+        panelWidth: popover.width
+        panelHeight: popover.height
+        trailing: popover.alignTrailing
+    }
+    readonly property point localPosition: parent && overlayHost && parent !== overlayHost
+        ? overlayHost.mapToItem(parent, placement.x, placement.y) : Qt.point(placement.x, placement.y)
+    x: localPosition.x
+    y: localPosition.y
+    margins: Theme.overlayGap
+    readonly property real anchorWidth: placement.anchorBounds.width
+    readonly property real availableAnchorHeight: Math.max(placement.spaceAbove, placement.spaceBelow)
     padding: Theme.overlayPadding
+    z: Mui.stacking.modal
     focus: true
     dim: modal
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     Connections {
         target: popover
         function onAboutToShow() {
+            popover.requestedOpen = true
             popover.previousFocus = popover.parent?.Window.window?.activeFocusItem ?? null
         }
+        function onAboutToHide() { popover.requestedOpen = false }
         function onClosed() {
             const previous = popover.previousFocus
             popover.previousFocus = null
@@ -33,16 +47,26 @@ Popup {
         }
     }
 
-    Overlay.modal: Rectangle { color: Theme.scrim }
+    Connections {
+        target: popover.anchorItem
+        function onVisibleChanged() {
+            if (popover.visible && !popover.anchorItem?.visible)
+                popover.close()
+        }
+    }
+
+    Overlay.modal: Rectangle {
+        color: Theme.scrim
+        Behavior on opacity { NumberAnimation { duration: Motion.quick; easing.type: Motion.easing } }
+    }
     background: ExpressiveSurface {
-        color: Theme.overlayTone(popover.modal ? "dialogs" : "popups")
-        radius: Theme.overlayRadius
+        color: Theme.overlayTone(popover.modal ? "dialogs" : "popups",
+                                 popover.modal ? Mui.overlayElevation.dialog : Mui.overlayElevation.menu)
+        radius: AppShape.clamp(popover.modal ? AppShape.container : AppShape.extraLarge, width, height)
         followOpacity: false
     }
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.controlMotion }
-    }
-    exit: Transition {
-        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.controlMotion }
-    }
+    transformOrigin: placement.origin
+    Component.onCompleted: scale = Motion.popupScale
+    enter: OverlayMotion {}
+    exit: OverlayMotion { closing: true; instantaneous: popover.handingOff }
 }

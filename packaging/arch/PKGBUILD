@@ -1,11 +1,11 @@
 pkgname=fancy-ai
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Offline-first study workspace and mock exam simulator"
 arch=('x86_64')
 license=('MIT')
 options=('!debug')
-depends=('qt6-declarative' 'qt6-imageformats')
+depends=('qt6-declarative' 'qt6-imageformats' 'sqlite')
 optdepends=('qt6-wayland: native Wayland support')
 makedepends=('cmake' 'ninja' 'gcc')
 source=("fancy-ai-$pkgver.tar.gz")

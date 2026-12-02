@@ -3,20 +3,31 @@ import QtQuick
 Rectangle {
     id: plate
     required property int symbol
-    property int extent: 48
+    property string variant: "heading"
+    readonly property int extent: IconContext.plate(variant)
+    property Item alignmentTarget: null
+    property string alignmentContext: ""
     property color ink: Theme.dashboardAccent
     property bool organic: true
     implicitWidth: extent
     implicitHeight: extent
-    radius: extent * 0.37
-    topLeftRadius: organic ? extent * 0.49 : radius
-    bottomRightRadius: organic ? extent * 0.47 : radius
+    radius: AppShape.clamp(AppShape.large, width, height)
+    topLeftRadius: organic ? AppShape.clamp(AppShape.extraLarge, width, height) : radius
+    bottomRightRadius: organic ? AppShape.clamp(AppShape.container, width, height) : radius
     color: Theme.dashboardAccentContainer
 
-    DockIcon {
+    readonly property bool plateSizeViolation: Math.abs(width - extent) > 0.5 || Math.abs(height - extent) > 0.5
+    Loader {
+        anchors.fill: parent
+        active: AlignmentDebug.enabled && plate.plateSizeViolation
+        sourceComponent: AlignmentGuide { outline: "#ff765b" }
+    }
+
+    Icon {
         anchors.centerIn: parent
-        width: plate.extent * 0.57
-        height: width
+        variant: plate.variant
+        alignmentTarget: plate.alignmentTarget ?? plate
+        alignmentContext: plate.alignmentContext || "plate"
         destination: plate.symbol
         ink: plate.ink
     }

@@ -23,7 +23,7 @@ jobs:
       - name: Install build and packaging dependencies
         run: |
           pacman -Syu --needed --noconfirm base-devel git cmake ninja python curl \
-            qt6-declarative qt6-imageformats qt6-wayland mesa openssl desktop-file-utils
+            qt6-declarative qt6-imageformats qt6-wayland sqlite mesa openssl desktop-file-utils
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false

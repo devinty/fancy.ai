@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 QML_MODULES = (
     "QML", "QtCore", "QtQml", "QtQuick/Controls", "QtQuick/Dialogs", "QtQuick/Effects",
-    "QtQuick/Layouts", "QtQuick/Templates", "QtQuick/Window", "Qt/labs/folderlistmodel",
+    "QtQuick/Layouts", "QtQuick/Shapes", "QtQuick/Templates", "QtQuick/Window", "Qt/labs/folderlistmodel",
     "Qt/labs/platform", "Qt/labs/settings",
 )
 PLUGINS = {

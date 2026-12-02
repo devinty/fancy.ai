@@ -35,11 +35,11 @@ Item {
     readonly property color violet: Theme.dashboardAccent
     readonly property color success: Theme.dashboardCorrect
     readonly property int motion: reducedMotion ? 0 : Theme.duration
-    readonly property bool wide: width >= 1140
-    readonly property bool narrow: width < 900
+    readonly property bool wide: width >= Mui.breakpoint.lg
+    readonly property bool narrow: width < Mui.breakpoint.md
     readonly property var sample: core.bankSample()
     readonly property var questions: preview ? sample.rows : controller.bank
-    readonly property var mastered: preview ? [] : questions.filter(question => controller.isMastered(question)).map(question => question.uid)
+    readonly property var mastered: preview ? [] : controller.masteredUids
     readonly property var stats: preview ? sample.stats : [
         questions.length, controller.keyedCount, controller.bankScore.correct, controller.bankScore.percent,
         core.setsDashboard(controller.history, [], [], [], false).streak
@@ -69,10 +69,26 @@ Item {
         difficulty: difficultyFilter.value, type: types[typeFilter.currentIndex] || "", exam: examFilter.value,
         tag: tagFilter.value, scope, limitSource: setScope, sourceIds: sourceSet?.ids || []
     })
-    readonly property var filtered: core.bankFilter(questions, preview ? {} : controller.annotations, mastered, filters)
-    readonly property var matches: Practice.orderQuestions(filtered.matches, Practice.questionOrderKeys[orderSelect.currentIndex])
+    property var resultSnapshot: ({
+        questions: [], matches: [], saved: 0, favorites: 0, recent: 0, suspectedDuplicates: 0
+    })
+    property bool sourceDirty: true
+    property int searchRevision: 0
+    property int submittedRevision: -1
+    property string revealUid: ""
+    readonly property var filterAnnotations: preview ? {} : controller.annotations
+    readonly property var orderRanks: {
+        if (!orderSelect.currentIndex)
+            return null
+        const ordered = Practice.orderQuestions(resultSnapshot.questions, Practice.questionOrderKeys[orderSelect.currentIndex])
+        return new Map(ordered.map((question, index) => [question.uid, index]))
+    }
+    readonly property var matches: orderRanks
+        ? Array.from(resultSnapshot.matches).sort((a, b) => orderRanks.get(resultSnapshot.questions[a].uid) - orderRanks.get(resultSnapshot.questions[b].uid))
+        : resultSnapshot.matches
     readonly property int pageCount: Math.max(1, Math.ceil(matches.length / 50))
     readonly property var pageRows: matches.slice(pageIndex * 50, pageIndex * 50 + 50)
+        .map(index => resultSnapshot.questions[index])
     readonly property var entry: pageRows.find(question => question.uid === selectedId) || pageRows[0] || null
     readonly property var choices: entry?.choices || []
     readonly property var answerKey: entry?.correct || []
@@ -87,8 +103,71 @@ Item {
         : canPick && controller.keepForPractice(entry)
             && (choices.length > 0 || !controller.active && !controller.pendingAttempt))
 
+    function queueSearch() {
+        searchRevision++
+        if (visible)
+            Qt.callLater(runSearch)
+    }
+
+    function runSearch() {
+        if (!visible || submittedRevision === searchRevision)
+            return
+        if (sourceDirty) {
+            // The worker never needs choices, explanations, references or notes.
+            core.setBankSearchSource(questions.map(question => ({
+                uid: question.uid,
+                addedAt: question.addedAt ?? 0,
+                keyed: (question.correct?.length ?? 0) > 0,
+                type: question.choices?.length
+                    ? ((question.correct?.length ?? 0) > 1 ? "multi" : "single") : question.type,
+                prompt: question.prompt, scenario: question.scenario,
+                topic: question.topic, section: question.section, exam: question.exam,
+                sourceId: question.sourceId, difficulty: question.difficulty, tags: question.tags || []
+            })))
+            sourceDirty = false
+        }
+        submittedRevision = searchRevision
+        core.searchBank(searchRevision, filterAnnotations, mastered, filters)
+    }
+
+    onQuestionsChanged: {
+        sourceDirty = true
+        queueSearch()
+    }
+    onFiltersChanged: queueSearch()
+    onMasteredChanged: queueSearch()
+    onFilterAnnotationsChanged: queueSearch()
+    Component.onCompleted: queueSearch()
+
+    Connections {
+        target: screen.core
+        function onBankSearchFinished(revision, result) {
+            if (revision !== screen.searchRevision)
+                return
+            // Keep the QML source array out of the QVariantMap returned by the worker.
+            screen.resultSnapshot = {
+                questions: screen.questions,
+                matches: Array.from(result.matches),
+                saved: result.saved,
+                favorites: result.favorites,
+                recent: result.recent,
+                suspectedDuplicates: result.suspectedDuplicates
+            }
+            if (screen.revealUid) {
+                const uid = screen.revealUid
+                screen.revealUid = ""
+                screen.selectMatchUid(uid)
+            }
+        }
+    }
+
     onVisibleChanged: {
-        if (!visible) {
+        if (visible) {
+            if (sourceDirty)
+                queueSearch()
+            else
+                Qt.callLater(runSearch)
+        } else {
             advanced.close()
             detailsDrawer.close()
             actions.close()
@@ -116,6 +195,7 @@ Item {
     }
 
     function filterChanged() {
+        revealUid = ""
         pageIndex = 0
         selectedId = ""
         list.positionViewAtBeginning()
@@ -136,10 +216,15 @@ Item {
         search.text = ""
         clearFilters(false)
         setScope = false
-        const index = matches.findIndex(item => item.uid === question.uid)
+        revealUid = question.uid
+        queueSearch()
+    }
+
+    function selectMatchUid(uid) {
+        const index = matches.findIndex(row => resultSnapshot.questions[row]?.uid === uid)
         if (index >= 0) {
             pageIndex = Math.floor(index / 50)
-            selectedId = question.uid
+            selectedId = uid
             list.positionViewAtIndex(index % 50, ListView.Contain)
         }
     }
@@ -150,7 +235,7 @@ Item {
         if (target < 0 || target >= matches.length)
             return
         pageIndex = Math.floor(target / 50)
-        selectedId = matches[target].uid
+        selectedId = resultSnapshot.questions[matches[target]].uid
         list.positionViewAtIndex(target % 50, ListView.Contain)
     }
 
@@ -216,8 +301,8 @@ Item {
         required property int icon
         Layout.fillWidth: true
         spacing: 8
-        DockIcon { destination: parent.icon; ink: screen.violet; width: 22; height: width }
-        Heading { Layout.fillWidth: true; text: parent.title }
+        ExpressiveIcon { symbol: parent.icon; alignmentTarget: sectionTitleText; alignmentContext: "heading"; ink: screen.violet; Layout.alignment: Qt.AlignVCenter }
+        Heading { id: sectionTitleText; Layout.fillWidth: true; text: parent.title }
     }
     component Field: ExpressiveField {
         Layout.fillWidth: true
@@ -230,15 +315,7 @@ Item {
         required property string title
         readonly property string value: currentIndex > 0 ? currentText : ""
         Layout.fillWidth: true
-        implicitHeight: 38
-        font.family: Theme.dashboardFont
-        font.pixelSize: 12
         Accessible.name: title
-        leftPadding: 11
-        rightPadding: 28
-        background: Rectangle { color: screen.field; radius: 14; border.width: control.visualFocus ? 2 : 0; border.color: screen.violet }
-        contentItem: Copy { text: control.displayText; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
-        indicator: Muted { x: control.width - 23; anchors.verticalCenter: parent.verticalCenter; text: "⌄" }
         onActivated: screen.filterChanged()
     }
     component Badge: Rectangle {
@@ -247,7 +324,7 @@ Item {
         property color hue: screen.violet
         implicitWidth: badgeText.implicitWidth + 14
         implicitHeight: 24
-        radius: 12
+        radius: AppShape.medium
         color: screen.field
         Copy { id: badgeText; anchors.centerIn: parent; text: badge.label; color: badge.hue; font.pixelSize: 11 }
     }
@@ -279,21 +356,18 @@ Item {
 
             GridLayout {
                 Layout.fillWidth: true
-                columns: screen.wide ? 2 : 1
-                columnSpacing: 14
+                columns: 1
                 rowSpacing: 10
                 ExpressiveHeading {
-                    Layout.preferredWidth: screen.wide ? workspace.width * 0.33 : 1
                     symbol: 31
-                    iconExtent: screen.wide ? 76 : 54
+
                     title: "Question Bank"
                     titleSize: screen.wide ? 34 : 27
                     description: "Browse, search, and practice questions from your bank."
                 }
                 GridLayout {
                     Layout.fillWidth: true
-                    Layout.preferredWidth: screen.wide ? workspace.width * 0.67 : 1
-                    columns: width < 670 ? 3 : 5
+                    columns: IconContext.metricColumns(width, 5, columnSpacing)
                     columnSpacing: 9
                     rowSpacing: 6
                     Repeater {
@@ -311,12 +385,10 @@ Item {
                             caption: modelData.label
                             symbol: modelData.icon
                             iconColor: modelData.tint
-                            implicitHeight: screen.wide ? 69 : 50
-                            inset: screen.wide ? 9 : 5
-                            iconExtent: screen.wide ? 39 : 29
-                            valueSize: screen.wide ? 22 : 16
-                            radius: 21
-                            bottomRightRadius: 14
+
+                            valueSize: 25
+                            radius: AppShape.extraLarge
+                            bottomRightRadius: AppShape.medium
                         }
                     }
                 }
@@ -338,7 +410,7 @@ Item {
                     Layout.minimumWidth: screen.narrow ? 0 : 250
                     Layout.preferredHeight: screen.narrow ? browserControls.implicitHeight + 28 + (screen.listOpen ? 245 : 0) : 1
                     Layout.minimumHeight: screen.narrow ? Layout.preferredHeight : 460
-                    radius: 28
+                    radius: AppShape.container
                     ColumnLayout {
                         id: browserControls
                         // The list fills the flexible space and keeps the pagination fixed.
@@ -357,16 +429,8 @@ Item {
                             Field {
                                 id: search
                                 placeholderText: "Search questions…"
-                                leftPadding: 37
+                                leadingSymbol: 17
                                 Accessible.name: "Search questions"
-                                DockIcon {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 12
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 17; height: width
-                                    destination: 17
-                                    ink: screen.muted
-                                }
                                 onTextChanged: screen.filterChanged()
                                 onTextEdited: if (screen.narrow && text.length) screen.listOpen = true
                             }
@@ -407,6 +471,7 @@ Item {
                         }
                         ListView {
                             id: list
+                            reuseItems: true
                             visible: !screen.narrow || screen.listOpen
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -424,7 +489,7 @@ Item {
                                 width: ListView.view.width - 3
                                 height: 57
                                 clip: true
-                                radius: 15
+                                radius: AppShape.large
                                 readonly property bool selected: modelData.uid === screen.entry?.uid
                                 color: selected ? Theme.dashboardAccentContainer : hovered.hovered ? screen.field : "transparent"
                                 Behavior on color { ColorAnimation { duration: screen.motion } }
@@ -503,7 +568,7 @@ Item {
                     Layout.fillHeight: true
                     Layout.preferredWidth: screen.narrow ? 1 : workspace.width * 0.74
                     Layout.minimumHeight: screen.narrow ? 500 : 460
-                    radius: 30
+                    radius: AppShape.expressive
                     ColumnLayout {
                         anchors.fill: parent
                         anchors.margins: screen.wide ? 18 : 12
@@ -511,8 +576,9 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 7
-                            DockIcon { destination: 1; ink: screen.violet }
+                            Icon { destination: 1; variant: "status"; ink: screen.violet; alignmentTarget: breadcrumbLabel; alignmentContext: "breadcrumb"; Layout.alignment: Qt.AlignVCenter }
                             Muted {
+                                id: breadcrumbLabel
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
                                 text: [screen.entry?.exam, screen.entry?.section, screen.entry?.topic].filter(Boolean).join("  ›  ")
@@ -584,14 +650,14 @@ Item {
                                             visible: !!text
                                             text: screen.entry?.scenario || ""
                                             wrapMode: Text.Wrap
-                                            lineHeight: 1.22
+                                            lineHeightRatio: 1.22
                                             color: screen.muted
                                         }
                                         Heading {
                                             Layout.fillWidth: true
                                             text: screen.entry?.prompt || ""
                                             font.pixelSize: reader.width > 650 ? 22 : 19
-                                            lineHeight: 1.24
+                                            lineHeightRatio: 1.24
                                             wrapMode: Text.Wrap
                                         }
                                     }
@@ -620,7 +686,7 @@ Item {
                                         Accessible.checked: selected || correct
                                         onClicked: screen.pickOption(index)
                                         background: Rectangle {
-                                            radius: option.down ? 14 : 23
+                                            radius: option.down ? AppShape.medium : AppShape.extraLarge
                                             color: option.correct || option.incorrect
                                                 ? Theme.mix(screen.field, option.stateInk, option.hovered ? 0.24 : 0.15)
                                                 : option.selected ? Theme.dashboardAccentContainer
@@ -632,27 +698,19 @@ Item {
                                         }
                                         contentItem: RowLayout {
                                             spacing: 11
-                                            Rectangle {
-                                                implicitWidth: 20; implicitHeight: 20
-                                                radius: screen.answerKey.length > 1 ? 5 : 10
-                                                color: "transparent"
-                                                border.width: 2
-                                                border.color: option.stateInk
-                                                Rectangle {
-                                                    anchors.centerIn: parent
-                                                    visible: option.selected || option.correct
-                                                    width: 8; height: 8
-                                                    radius: screen.answerKey.length > 1 ? 2 : 4
-                                                    color: option.stateInk
-                                                }
+                                            ExpressiveChoiceIndicator {
+                                                checked: option.selected || option.correct
+                                                multiple: screen.answerKey.length > 1
+                                                ink: option.stateInk
                                             }
                                             Copy { text: screen.letter(option.index) + "."; color: option.stateInk; font.weight: Font.DemiBold }
                                             Copy { Layout.fillWidth: true; text: option.modelData; wrapMode: Text.Wrap; font.pixelSize: 17 }
-                                            Copy {
+                                            Icon {
                                                 visible: option.correct || option.incorrect
-                                                text: option.correct ? "✓" : "×"
-                                                color: option.stateInk
-                                                font.pixelSize: 20
+                                                variant: "status"
+                                                Layout.alignment: Qt.AlignVCenter
+                                                destination: option.correct ? 16 : 58
+                                                ink: option.stateInk
                                             }
                                         }
                                     }
@@ -675,11 +733,13 @@ Item {
                                         text: "Return to review"; symbol: 0
                                         onClicked: { screen.practicing = false; screen.checkedAnswer = false; screen.selectedOptions = [] }
                                     }
-                                    Copy {
+                                    RowLayout {
                                         visible: screen.checkedAnswer
                                         readonly property bool correct: screen.entry && Practice.matches(screen.selectedOptions, screen.entry)
-                                        text: correct ? "✓ Correct" : "× Incorrect"
-                                        color: correct ? screen.success : Theme.dashboardIncorrect
+                                        readonly property color stateInk: correct ? screen.success : Theme.dashboardIncorrect
+                                        spacing: Mui.spacing(0.5)
+                                        Icon { variant: "status"; destination: parent.correct ? 16 : 58; ink: parent.stateInk }
+                                        Copy { text: parent.correct ? "Correct" : "Incorrect"; color: parent.stateInk }
                                     }
                                 }
 
@@ -691,8 +751,8 @@ Item {
                                     Accessible.description: screen.explanationOpen ? "Expanded" : "Collapsed"
                                     contentItem: RowLayout {
                                         spacing: 9
-                                        DockIcon { destination: 31; ink: screen.violet; Layout.preferredWidth: 22; Layout.preferredHeight: 22 }
-                                        ExpressiveText { Layout.fillWidth: true; role: "label"; text: "Explanation" }
+                                        Icon { destination: 31; ink: screen.violet; variant: "action"; alignmentTarget: explanationLabel; alignmentContext: "button label"; Layout.alignment: Qt.AlignVCenter }
+                                        ExpressiveText { id: explanationLabel; Layout.fillWidth: true; role: "label"; text: "Explanation" }
                                         Copy { text: screen.explanationOpen ? "−" : "+"; color: screen.muted }
                                     }
                                     onClicked: screen.explanationOpen = !screen.explanationOpen
@@ -728,7 +788,7 @@ Item {
                                         Copy {
                                             Layout.fillWidth: true
                                             wrapMode: Text.Wrap
-                                            lineHeight: 1.22
+                                            lineHeightRatio: 1.22
                                             text: {
                                                 const item = screen.entry
                                                 if (!item) return ""
@@ -811,7 +871,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Heading { text: "Question details"; Layout.fillWidth: true }
-                ExpressiveButton { text: "Close details"; label: "×"; onClicked: detailsDrawer.close() }
+                ExpressiveButton { text: "Close details"; label: ""; symbol: 58; onClicked: detailsDrawer.close() }
             }
             ScrollView {
                 id: drawerScroll
@@ -880,6 +940,7 @@ Item {
                             }
                             ListView {
                                 id: analysisList
+                                displaced: MotionReflow {}
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 clip: true
@@ -900,12 +961,12 @@ Item {
                                     Rectangle {
                                         Layout.preferredWidth: screen.wide ? 65 : 44
                                         implicitHeight: 8
-                                        radius: 4
+                                        radius: AppShape.extraSmall
                                         color: screen.field
                                         Rectangle {
                                             width: parent.width * Math.max(0, line.share) / 100
                                             height: parent.height
-                                            radius: 4
+                                            radius: AppShape.extraSmall
                                             color: line.strong ? screen.success : screen.violet
                                             Behavior on width { NumberAnimation { duration: screen.motion } }
                                         }
@@ -936,7 +997,7 @@ Item {
     SurfaceMenu {
         id: actions
         anchorItem: questionActions
-        BankMenuItem { text: "Question details"; enabled: !!screen.entry; onTriggered: detailsDrawer.open() }
+        BankMenuItem { text: "Question details"; opensOverlay: true; enabled: !!screen.entry; onTriggered: detailsDrawer.open() }
         BankMenuItem { text: "Practice"; enabled: screen.canPractice; onTriggered: screen.startPractice() }
         BankMenuItem {
             text: controller.selectedForSet[screen.entry?.uid] ? "Remove from set draft" : "Add to set draft"
@@ -969,18 +1030,17 @@ Item {
             enabled: screen.aiAvailable && !screen.preview && controller.hasMissingBankMetadata
             onTriggered: screen.fillEntireBank()
         }
-        BankMenuItem { text: "Fill missing fields by exam"; enabled: screen.aiAvailable && !screen.preview; onTriggered: screen.batchMetadata() }
+        BankMenuItem { text: "Fill missing fields by exam"; opensOverlay: true; enabled: screen.aiAvailable && !screen.preview; onTriggered: screen.batchMetadata() }
     }
 
     ExpressivePopover {
         id: advanced
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
+        anchorItem: moreFilters
+        modal: false
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(560, screen.width - 26)
-        height: Math.min(screen.height - 18, filterContent.implicitHeight + 28)
+        height: Math.min(availableAnchorHeight, filterContent.implicitHeight + 2 * padding)
         padding: 14
         contentItem: ScrollView {
             id: filterScroll
@@ -1011,10 +1071,10 @@ Item {
                     spacing: 6
                     Repeater {
                         model: [
-                            {label: "Saved", icon: 44, count: screen.preview ? 3 : screen.filtered.saved},
-                            {label: "Favorites", icon: 51, count: screen.preview ? 12 : screen.filtered.favorites},
-                            {label: "Recently added", icon: 34, count: screen.preview ? 24 : screen.filtered.recent},
-                            {label: "Suspected duplicates", icon: 49, count: screen.filtered.suspectedDuplicates}
+                            {label: "Saved", icon: 44, count: screen.preview ? 3 : screen.resultSnapshot.saved},
+                            {label: "Favorites", icon: 51, count: screen.preview ? 12 : screen.resultSnapshot.favorites},
+                            {label: "Recently added", icon: 34, count: screen.preview ? 24 : screen.resultSnapshot.recent},
+                            {label: "Suspected duplicates", icon: 49, count: screen.resultSnapshot.suspectedDuplicates}
                         ]
                         ExpressiveButton {
                             required property int index

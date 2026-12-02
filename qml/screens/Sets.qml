@@ -30,9 +30,9 @@ Item {
     readonly property color accent: Theme.dashboardAccent
     readonly property color subtle: Theme.dashboardContainerHighest
     readonly property int motion: reducedMotion ? 0 : Theme.duration
-    readonly property bool wide: width >= 1040
-    readonly property var overview: core.setsDashboard(controller.history, controller.bank,
-        controller.bank.filter(question => controller.isMastered(question)).map(question => question.uid),
+    readonly property bool wide: width >= Mui.breakpoint.lg
+    readonly property var overview: core.setsDashboard(controller.history, controller.bankMetadata,
+        controller.masteredUids,
         controller.importHistory, preview)
     readonly property var saved: preview && !controller.savedSets.length ? (overview.saved || []) : controller.savedSets
     readonly property double minutes: controller.parseMinutes(minutesField.text)
@@ -195,8 +195,7 @@ Item {
     }
 
     component IconTile: ExpressiveIcon {
-        property int size: 43
-        extent: size
+        variant: "set"
     }
 
     component SectionHeader: RowLayout {
@@ -207,8 +206,8 @@ Item {
         signal opened
         Layout.fillWidth: true
         spacing: 8
-        DockIcon { destination: heading.symbol; ink: screen.accent; width: 21; height: width }
-        Heading { Layout.fillWidth: true; text: heading.text; elide: Text.ElideRight }
+        ExpressiveIcon { symbol: heading.symbol; alignmentTarget: sectionTitleText; alignmentContext: "heading"; ink: screen.accent; Layout.alignment: Qt.AlignVCenter }
+        Heading { id: sectionTitleText; Layout.fillWidth: true; text: heading.text; elide: Text.ElideRight }
         OutlinedPillButton {
             visible: !!heading.link
             text: heading.link
@@ -221,35 +220,7 @@ Item {
 
     component Field: ExpressiveField { fill: screen.fillField }
 
-    component DropdownField: SurfaceSelect {
-        id: dropdown
-        expressive: true
-        implicitHeight: 35
-        leftPadding: 10
-        rightPadding: 26
-        topPadding: 3
-        bottomPadding: 3
-        font.family: Theme.dashboardFont
-        font.pixelSize: 12
-        contentItem: Copy {
-            text: dropdown.displayText
-            font: dropdown.font
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
-        }
-        indicator: Copy {
-            text: "⌄"
-            x: dropdown.width - width - 9
-            anchors.verticalCenter: parent.verticalCenter
-            color: screen.accent
-        }
-        background: Rectangle {
-            radius: Theme.dashboardInnerRadius
-            color: screen.fillField
-            border.width: dropdown.visualFocus ? 2 : 0
-            border.color: screen.accent
-        }
-    }
+    component DropdownField: SurfaceSelect {}
 
     component SetMenu: SurfaceMenu {}
 
@@ -274,7 +245,7 @@ Item {
         rightPadding: 13
         contentItem: RowLayout {
             Copy { Layout.fillWidth: true; text: picker.text; elide: Text.ElideRight }
-            Dim { text: "⌄" }
+            Icon { destination: 57; ink: screen.muted; variant: "input"; Layout.alignment: Qt.AlignVCenter }
         }
         onClicked: optionsPanel.open()
 
@@ -327,7 +298,7 @@ Item {
         required property real amount
         property color paintColor: screen.accent
         implicitHeight: 7
-        radius: height / 2
+        radius: AppShape.full(width, height)
         color: screen.subtle
         Rectangle {
             width: parent.width * Math.max(0, Math.min(100, parent.amount)) / 100
@@ -338,24 +309,14 @@ Item {
         }
     }
 
-    component StatTile: Item {
-        id: stat
+    component StatTile: ExpressiveStat {
         required property var entry
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        implicitHeight: 62
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: 7
-            spacing: 6
-            DockIcon { destination: stat.entry.icon; ink: stat.entry.color || screen.accent; width: 31; height: width }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-                Copy { Layout.fillWidth: true; text: stat.entry.value; role: "metric"; font.pixelSize: 25; elide: Text.ElideRight }
-                Dim { Layout.fillWidth: true; text: stat.entry.label; elide: Text.ElideRight }
-            }
-        }
+        value: entry.value
+        caption: entry.label
+        symbol: entry.icon
+        iconColor: entry.color || screen.accent
+        valueSize: 25
+        color: "transparent"
     }
 
     component TemplateCard: OutlinedPillButton {
@@ -366,15 +327,15 @@ Item {
         required property string summary
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: 75
+        implicitHeight: implicitContentHeight + 2 * Mui.spacing(1)
         corners: Theme.dashboardInnerRadius
         leftPadding: 8
         rightPadding: 8
         topPadding: 8
         bottomPadding: 8
         contentItem: ColumnLayout {
-            spacing: 4
-            DockIcon { destination: template.symbol; ink: template.selected ? Theme.dashboardOnAccent : screen.accent; width: 23; height: width }
+            spacing: Mui.spacing(0.5)
+            ExpressiveIcon { variant: "set"; symbol: template.symbol; ink: template.selected ? Theme.dashboardOnAccent : screen.accent; color: template.selected ? Theme.mix(Theme.dashboardAccent, Theme.dashboardOnAccent, Mui.hover(Theme.dark)) : Theme.dashboardAccentContainer }
             Copy { Layout.fillWidth: true; text: template.text; color: template.selected ? Theme.dashboardOnAccent : screen.ink; font.bold: true; elide: Text.ElideRight }
             Dim { Layout.fillWidth: true; text: template.summary; color: template.selected ? Theme.dashboardOnAccent : screen.muted; elide: Text.ElideRight }
         }
@@ -406,7 +367,7 @@ Item {
                 spacing: 14
                 ExpressiveHeading {
                     symbol: 1
-                    iconExtent: screen.wide ? 72 : 53
+
                     title: "Sets"
                     titleSize: screen.wide ? Theme.typeSize.display : Theme.typeSize.headline
                     description: "Create, manage and practice question sets."
@@ -417,12 +378,12 @@ Item {
             TonalCard {
                 Layout.fillWidth: true
                 implicitHeight: summaryGrid.implicitHeight + 14
-                radius: 23
+                radius: AppShape.extraLarge
                 GridLayout {
                     id: summaryGrid
                     anchors.fill: parent
                     anchors.margins: 7
-                    columns: width < 490 ? 2 : width < 850 ? 3 : 6
+                    columns: IconContext.metricColumns(width, 6, columnSpacing)
                     columnSpacing: 7
                     rowSpacing: 3
                     Repeater {
@@ -517,8 +478,7 @@ Item {
                                     Layout.minimumWidth: 0
                                     implicitHeight: 49
                                     placeholderText: "Search saved sets..."
-                                    leftPadding: 36
-                                    DockIcon { x: 11; anchors.verticalCenter: parent.verticalCenter; destination: 17; width: 18; height: width; ink: screen.muted }
+                                    leadingSymbol: 17
                                 }
                                 ExpressiveSegments {
                                     options: [{label: "Grid view", icon: 4}, {label: "List view", icon: 47}]
@@ -548,13 +508,14 @@ Item {
                         ExpressiveEmpty { Layout.fillWidth: true; visible: screen.catalogPage === 0 && !setList.count; text: "No matching saved sets." }
                         GridView {
                             id: setList
+                            displaced: MotionReflow {}
                             visible: screen.catalogPage === 0
                             Layout.fillWidth: true
                             readonly property int columnCount: !screen.tileView ? 1 : width >= 1000 ? 3 : width >= 500 ? 2 : 1
                             Layout.preferredHeight: Math.min(2, Math.ceil(count / columnCount)) * cellHeight
                             clip: true
                             cellWidth: width / columnCount
-                            cellHeight: screen.tileView ? 136 : 79
+                            cellHeight: screen.tileView ? 136 : Math.max(79, IconContext.plate("set") + 2 * Mui.spacing(1.5) + 4)
                             model: screen.saved.filter(set => set.name.toLowerCase().includes(searchSets.text.trim().toLowerCase())
                                 && (!screen.savedFilter || (screen.savedFilter === 1 ? !set.untimed : !!set.untimed)))
                             ScrollBar.vertical: ScrollBar {}
@@ -581,7 +542,7 @@ Item {
                                     columns: screen.tileView ? 3 : 5
                                     columnSpacing: 9
                                     rowSpacing: 4
-                                    IconTile { visible: setItem.width >= 235; symbol: 1; size: 35 }
+                                    IconTile { symbol: 1 }
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
@@ -673,7 +634,7 @@ Item {
                         GridLayout {
                             visible: screen.catalogPage === 2
                             Layout.fillWidth: true
-                            columns: width < 620 ? 2 : 4
+                            columns: width < Mui.breakpoint.sm ? 2 : 4
                             rowSpacing: 7
                             columnSpacing: 8
                             Repeater {
@@ -699,7 +660,7 @@ Item {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     spacing: 7
-                                    IconTile { symbol: modelData.name.endsWith(".json") ? 48 : 0; size: 34 }
+                                    IconTile { symbol: modelData.name.endsWith(".json") ? 48 : 0 }
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
@@ -711,7 +672,7 @@ Item {
                                         text: "✓ Imported"
                                         padding: 5
                                         color: Theme.dashboardCorrect
-                                        background: Rectangle { radius: 10; color: screen.fillField }
+                                        background: Rectangle { radius: AppShape.medium; color: screen.fillField }
                                     }
                                     OutlinedPillButton { text: "Import details"; label: ""; symbol: 29; bare: true; implicitWidth: 26; onClicked: screen.showImports() }
                                 }
@@ -764,7 +725,7 @@ Item {
 
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: width < 620 ? 1 : 2
+                        columns: width < Mui.breakpoint.sm ? 1 : 2
                         columnSpacing: 10
                         rowSpacing: 8
                         Item {
@@ -801,7 +762,7 @@ Item {
                                                 required property var modelData
                                                 Layout.fillWidth: true
                                                 spacing: 4
-                                                Rectangle { width: 8; height: 8; radius: 2; color: Theme.dashboardChartSegments[index % Theme.dashboardChartSegments.length] }
+                                                Rectangle { width: 8; height: 8; radius: AppShape.extraSmall; color: Theme.dashboardChartSegments[index % Theme.dashboardChartSegments.length] }
                                                 Dim { Layout.fillWidth: true; text: modelData.label; elide: Text.ElideRight; font.pixelSize: 9 }
                                                 Dim { text: screen.percent(modelData.percent); font.pixelSize: 9 }
                                             }
@@ -843,7 +804,7 @@ Item {
 
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: width < 620 ? 1 : 2
+                        columns: width < Mui.breakpoint.sm ? 1 : 2
                         columnSpacing: 10
                         rowSpacing: 8
                         Item {
@@ -918,7 +879,7 @@ Item {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 5
-                                        IconTile { symbol: modelData.icon; size: 24; ink: modelData.icon === 28 ? Theme.dashboardCorrect : screen.accent }
+                                        Icon { destination: modelData.icon; variant: "status"; ink: modelData.icon === 28 ? Theme.dashboardCorrect : screen.accent }
                                         Dim { Layout.fillWidth: true; text: modelData.label; elide: Text.ElideRight; font.pixelSize: 10 }
                                         Dim { text: modelData.detail; font.pixelSize: 10 }
                                     }
@@ -949,11 +910,15 @@ Item {
         }
 
         readonly property var source: {
+            if (!screen.wizardOpen && !sourceIds.length)
+                return []
             if (poolSelect.currentIndex === 3)
                 return screen.controller.questionsForIds(sourceIds)
             const picked = poolSelect.currentIndex === 1 ? screen.controller.selectedForSet : null
             const missed = poolSelect.currentIndex === 2 ? new Set(screen.controller.lastMissed) : null
-            return screen.controller.bank.filter(item => (!picked || picked[item.uid]) && (!missed || missed.has(item.uid)))
+            return picked || missed
+                ? screen.controller.bank.filter(item => (!picked || picked[item.uid]) && (!missed || missed.has(item.uid)))
+                : screen.controller.bank
         }
         readonly property var examPool: source.filter(item => !examSelect.choice || item.exam === examSelect.choice)
         readonly property var sectionPool: examPool.filter(item => !sectionSelect.choices.length || sectionSelect.choices.includes(item.section))
@@ -1141,18 +1106,35 @@ Item {
         Dim { Layout.fillWidth: true; text: parent.detail; wrapMode: Text.WordWrap }
     }
 
-    component SummaryLine: RowLayout {
+    component SummaryLine: Item {
+        id: summaryLine
         required property string caption
         required property string value
         Layout.fillWidth: true
-        spacing: 10
-        Dim { text: parent.caption }
+        implicitHeight: Math.max(propertyLabel.implicitHeight, propertyValue.implicitHeight)
+
         Copy {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
+            id: propertyLabel
+            anchors.left: parent.left
+            anchors.top: parent.top
+            width: (parent.width - Mui.spacing(1.5)) * 0.4
+            role: "body2"
+            secondary: true
+            text: summaryLine.caption
+            wrapMode: Text.WordWrap
+        }
+        Copy {
+            id: propertyValue
+            anchors.left: propertyLabel.right
+            anchors.leftMargin: Mui.spacing(1.5)
+            anchors.right: parent.right
+            anchors.top: parent.top
             horizontalAlignment: Text.AlignRight
-            text: parent.value
+            text: summaryLine.value
+            role: "body2"
             wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
         }
     }
 
@@ -1166,7 +1148,7 @@ Item {
         role: "nested"
         followOpacity: false
         radius: Theme.dashboardInnerRadius
-        bottomRightRadius: 23
+        bottomRightRadius: AppShape.extraLarge
         implicitHeight: groupContent.implicitHeight + 24
 
         ColumnLayout {
@@ -1179,8 +1161,8 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                DockIcon { destination: group.symbol; ink: screen.accent; Layout.preferredWidth: 23; Layout.preferredHeight: 23 }
-                ExpressiveText { role: "label"; text: group.title }
+                ExpressiveIcon { symbol: group.symbol; ink: screen.accent; variant: "heading"; alignmentTarget: groupLabel; alignmentContext: "heading"; Layout.alignment: Qt.AlignVCenter }
+                ExpressiveText { id: groupLabel; role: "label"; text: group.title }
             }
         }
     }
@@ -1261,7 +1243,7 @@ Item {
                 Layout.minimumWidth: 110
                 Layout.preferredWidth: wizard.width * 0.39
                 spacing: 14
-                IconTile { symbol: 1; size: screen.wide ? 72 : 43 }
+                ExpressiveIcon { symbol: 1 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1
@@ -1275,7 +1257,7 @@ Item {
                         text: "Back to Sets"
                         symbol: 21
                         quiet: true
-                        iconSize: 16
+
                         implicitHeight: 32
                         leftPadding: 0
                         onClicked: screen.leaveWizard()
@@ -1299,7 +1281,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         Layout.minimumWidth: 0
-                        implicitHeight: 75
+                        implicitHeight: implicitContentHeight + 2 * Mui.spacing(1)
                         hoverEnabled: true
                         text: modelData
                         enabled: index <= screen.reached
@@ -1317,7 +1299,7 @@ Item {
                                 y: 27
                                 width: Math.max(0, parent.width + stepper.spacing - 46)
                                 height: 2
-                                radius: 1
+                                radius: AppShape.extraSmall
                                 color: stepButton.index < screen.reached ? screen.accent : screen.subtle
                                 Behavior on color { ColorAnimation { duration: screen.motion } }
                             }
@@ -1328,13 +1310,21 @@ Item {
                                 Layout.alignment: Qt.AlignHCenter
                                 implicitWidth: 36
                                 implicitHeight: 36
-                                radius: height / 2
+                                radius: AppShape.full(width, height)
                                 color: stepButton.current ? screen.accent
                                     : stepButton.completed ? Theme.dashboardAccentContainer : screen.fillField
                                 Behavior on color { ColorAnimation { duration: screen.motion } }
+                                Icon {
+                                    anchors.centerIn: parent
+                                    visible: stepButton.completed
+                                    variant: "status"
+                                    destination: 16
+                                    ink: screen.accent
+                                }
                                 Copy {
                                     anchors.centerIn: parent
-                                    text: stepButton.completed ? "✓" : String(stepButton.index + 1)
+                                    visible: !stepButton.completed
+                                    text: String(stepButton.index + 1)
                                     color: stepButton.current ? Theme.dashboardOnAccent : screen.ink
                                     font.weight: Font.DemiBold
                                 }
@@ -1381,18 +1371,6 @@ Item {
                     Layout.alignment: Qt.AlignTop
                     Layout.preferredWidth: screen.wide ? wizardBody.width * 0.72 : wizardBody.width
                     implicitHeight: pages.implicitHeight + (screen.wide ? 42 : 24)
-
-                    Connections {
-                        target: screen
-                        function onStepChanged() { pageMotion.restart() }
-                    }
-                    NumberAnimation on opacity {
-                        id: pageMotion
-                        from: screen.motion ? 0.76 : 1
-                        to: 1
-                        duration: screen.motion
-                        easing.type: Easing.OutCubic
-                    }
 
                     ColumnLayout {
                         id: pages
@@ -1687,56 +1665,51 @@ Item {
                 }
 
                 TonalCard {
+                    id: summaryCard
+                    readonly property real inset: Mui.spacing(2)
                     Layout.row: 0
                     Layout.column: screen.wide ? 1 : 0
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
                     Layout.preferredWidth: screen.wide ? wizardBody.width * 0.28 : wizardBody.width
-                    implicitHeight: summaryPanel.implicitHeight + 2 * (screen.wide ? 14 : Theme.spaceSmall)
+                    implicitHeight: summaryPanel.implicitHeight + 2 * inset
                     ColumnLayout {
                         id: summaryPanel
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: screen.wide ? 14 : Theme.spaceSmall
-                        spacing: 8
-                        SectionHeader { visible: screen.wide; text: "Set Summary"; symbol: 0 }
-                        RowLayout {
+                        anchors.margins: summaryCard.inset
+                        spacing: Mui.spacing(1)
+                        SectionHeader { text: "Set Summary"; symbol: 0 }
+                        GridLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            columns: width >= Mui.spacing(26) ? 2 : 1
+                            columnSpacing: Mui.spacing(1)
+                            rowSpacing: Mui.spacing(1)
                             Repeater {
                                 model: [{label: "Selected", amount: builder.summary.selected}, {label: "Eligible", amount: builder.summary.eligible}]
-                                Rectangle {
+                                ExpressiveStat {
+                                    required property int index
                                     required property var modelData
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
-                                    implicitHeight: screen.wide ? 61 : Theme.buttonHeight
-                                    color: modelData.label === "Selected" ? Theme.dashboardAccentContainer : screen.fillField
-                                    radius: Theme.dashboardInnerRadius
-                                    GridLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.spaceSmall
-                                        columns: screen.wide ? 1 : 2
-                                        rowSpacing: 2
-                                        columnSpacing: Theme.spaceSmall
-                                        Heading { text: screen.formatNumber(modelData.amount); font.pixelSize: 23 }
-                                        Dim { Layout.fillWidth: true; text: modelData.label; elide: Text.ElideRight }
-                                    }
+                                    value: screen.formatNumber(modelData.amount)
+                                    caption: modelData.label
+                                    valueSize: Theme.typeSize.headline
+                                    color: index === 0 ? Theme.dashboardAccentContainer : screen.fillField
                                 }
                             }
                         }
-                        SummaryLine { visible: screen.wide && screen.step < 3; caption: "Set name"; value: builder.setName }
-                        SummaryLine { visible: screen.wide && screen.step < 3; caption: "Question bank"; value: poolSelect.currentText }
-                        SummaryLine { visible: screen.wide && screen.step === 0; caption: "Template"; value: screen.templates[builder.templateIndex].name }
-                        SummaryLine { visible: screen.wide && screen.step === 1; caption: "Active filters"; value: String(screen.activeFilters.length) }
-                        SummaryLine { visible: screen.wide && screen.step === 2; caption: "Requested"; value: screen.countText }
-                        SummaryLine { visible: screen.wide && screen.step === 2; caption: "Time limit"; value: screen.timeText }
+                        SummaryLine { visible: screen.step < 3; caption: "Set name"; value: builder.setName }
+                        SummaryLine { visible: screen.step < 3; caption: "Question bank"; value: poolSelect.currentText }
+                        SummaryLine { visible: screen.step === 0; caption: "Template"; value: screen.templates[builder.templateIndex].name }
+                        SummaryLine { visible: screen.step === 1; caption: "Active filters"; value: String(screen.activeFilters.length) }
+                        SummaryLine { visible: screen.step === 2; caption: "Requested"; value: screen.countText }
+                        SummaryLine { visible: screen.step === 2; caption: "Time limit"; value: screen.timeText }
                         Rectangle {
                             id: mixBar
                             visible: screen.step === 3 && builder.summary.selected > 0
                             Layout.fillWidth: true
                             implicitHeight: 8
-                            radius: 4
+                            radius: AppShape.extraSmall
                             color: screen.subtle
                             readonly property real singleWidth: width * builder.summary.single / Math.max(1, builder.summary.selected)
                             Rectangle {

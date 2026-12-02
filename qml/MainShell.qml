@@ -43,6 +43,12 @@ Item {
                 anchors.fill: parent
                 cache: false
                 asynchronous: true
+                // Decode to display resolution for scaled modes. Tile and center use native pixels.
+                sourceSize: (fillMode === Image.PreserveAspectCrop || fillMode === Image.PreserveAspectFit)
+                    && Screen.width > 0 && Screen.height > 0
+                    ? Qt.size(Math.ceil(Screen.width * Screen.devicePixelRatio),
+                              Math.ceil(Screen.height * Screen.devicePixelRatio))
+                    : undefined
                 fillMode: ({cover: Image.PreserveAspectCrop, contain: Image.PreserveAspectFit,
                             tile: Image.Tile, center: Image.Pad})[Theme.settings.fit]
                 visible: !wallpaper.blurSupported
@@ -55,14 +61,16 @@ Item {
                     }
                 }
             }
-            MultiEffect {
+            Loader {
                 anchors.fill: parent
-                visible: wallpaper.blurSupported
-                source: picture
-                autoPaddingEnabled: false
-                blurEnabled: visible
-                blurMax: 40
-                blur: Theme.settings.blur / 40
+                active: wallpaper.hasImage && wallpaper.blurSupported
+                sourceComponent: MultiEffect {
+                    source: picture
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blurMax: 40
+                    blur: Theme.settings.blur / 40
+                }
             }
             Rectangle {
                 anchors.fill: parent
@@ -87,6 +95,7 @@ Item {
 
         PixelHeader {
             id: toolbar
+            z: Mui.stacking.appBar
             x: 18
             y: 10
             width: parent.width - 36
@@ -106,6 +115,7 @@ Item {
 
         FloatingPixelNav {
             id: island
+            z: Mui.stacking.navigation
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 16
@@ -113,7 +123,7 @@ Item {
             height: implicitHeight
             motion: shell.motion
             selection: shell.mode
-            compact: parent.width < 690
+            compact: parent.width < Mui.breakpoint.sm
             opacity: shell.focusTest ? 0 : 1
             enabled: !shell.focusTest
             visible: opacity > 0
@@ -122,7 +132,21 @@ Item {
         }
 
         Surface {
-            visible: !!shell.notice
+            id: notification
+            z: Mui.stacking.snackbar
+            property string message: ""
+            readonly property bool presented: !!shell.notice
+            opacity: presented ? 1 : 0
+            visible: opacity > 0
+            transform: Translate { y: notification.presented ? 0 : Motion.travel * 0.55
+                Behavior on y { enabled: Motion.spatial; MotionSpring {} }
+            }
+            Behavior on opacity { NumberAnimation { duration: Motion.quick; easing.type: Motion.easing } }
+            Connections {
+                target: shell
+                function onNoticeChanged() { if (shell.notice) notification.message = shell.notice }
+            }
+            Component.onCompleted: message = shell.notice
             fillColor: Theme.dashboardContainerHigh
             fillOpacity: Theme.dashboardOpacity(materialRole)
             border.width: 0
@@ -131,7 +155,7 @@ Item {
             anchors.bottomMargin: 8
             width: Math.min(parent.width - 22, status.implicitWidth + 24)
             height: 31
-            radius: Theme.pillRadius
+            radius: AppShape.full(width, height)
             Label {
                 id: status
                 anchors.fill: parent
@@ -140,7 +164,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 color: Theme.dashboardInk
-                text: shell.notice
+                text: notification.message
                 elide: Text.ElideRight
             }
         }

@@ -20,7 +20,7 @@ Rectangle {
     border.width: highlightBorder ? 1 : 0
     readonly property color effectiveEdge: glow ? Qt.lighter(borderColor, 1.55) : borderColor
     border.color: Qt.rgba(effectiveEdge.r, effectiveEdge.g, effectiveEdge.b, effectiveEdge.a * borderOpacity)
-    Behavior on border.color { ColorAnimation { duration: Theme.reducedMotion ? 0 : 150 } }
+    Behavior on border.color { ColorAnimation { duration: Motion.quick } }
 
     HoverHandler { id: hover; enabled: surface.glowOnHover }
 

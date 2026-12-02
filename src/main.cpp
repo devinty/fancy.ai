@@ -16,6 +16,8 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName("fancy.ai");
     bool chooseDatabase = false;
     bool smokeTest = false;
+    bool componentGallery = false;
+    bool alignmentDebug = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--debug") == 0) {
             qputenv("QT_DEBUG_PLUGINS", "1");
@@ -24,6 +26,10 @@ int main(int argc, char *argv[])
             chooseDatabase = true;
         } else if (std::strcmp(argv[i], "--smoke-test") == 0) {
             smokeTest = true;
+        } else if (std::strcmp(argv[i], "--component-gallery") == 0) {
+            componentGallery = true;
+        } else if (std::strcmp(argv[i], "--alignment-debug") == 0) {
+            alignmentDebug = true;
         }
     }
     const auto logPath = startDiagnostics();
@@ -38,11 +44,12 @@ int main(int argc, char *argv[])
     Backend backend;
     ThemeSettings settings;
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("showAlignmentDebug", alignmentDebug);
     engine.rootContext()->setContextProperty("aiBackend", &backend);
     engine.rootContext()->setContextProperty("themeSettings", &settings);
     engine.rootContext()->setContextProperty("diagnosticLogPath", logPath);
     engine.rootContext()->setContextProperty("promptForDatabase", chooseDatabase);
-    engine.loadFromModule("FancyAi", "Main");
+    engine.loadFromModule("FancyAi", componentGallery ? "ComponentGallery" : "Main");
     if (engine.rootObjects().isEmpty()) {
         qCritical("Could not load the main QML window.");
         return 1;

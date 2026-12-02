@@ -295,6 +295,8 @@ function wrongQuestions(archive) {
 }
 
 function bankScore(bank, archive, history, key) {
+    if (!Object.keys(archive.correct).length && !Object.keys(archive.wrong).length)
+        return { correct: 0, answered: 0, percent: null }
     const sessionOrder = new Map(history.map((attempt, index) => [attempt.sessionId, history.length - index]))
     function latest(record) {
         return (record?.attempts || []).reduce((best, entry) =>

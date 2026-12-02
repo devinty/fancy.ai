@@ -20,8 +20,9 @@ Item {
     signal practiceMode
 
     readonly property var stats: preview ? core.dashboardSample()
-        : core.dashboardStats(controller.history, controller.bank,
-            controller.bank.filter(question => controller.isMastered(question)).map(question => question.uid))
+        : controller.dashboardSnapshot ? controller.dashboardSnapshot.stats
+        : core.dashboardStats(controller.history, controller.bankMetadata,
+            controller.masteredUids)
     readonly property color ink: Theme.dashboardInk
     readonly property color muted: Theme.dashboardMuted
     readonly property color lavender: Theme.dashboardAccent
@@ -29,7 +30,7 @@ Item {
     readonly property int motion: reducedMotion ? 0 : Theme.duration
     readonly property int sideInset: width >= 1100 ? Math.max(32, width * 0.072) : 18
     readonly property bool shortWindow: height < 760
-    readonly property bool stackedPanels: width < 990
+    readonly property bool stackedPanels: width < Mui.breakpoint.md
 
     component Body: ExpressiveText {}
     component Caption: ExpressiveText { role: "caption" }
@@ -95,8 +96,8 @@ Item {
         signal activated
         Layout.fillWidth: true
         spacing: 10
-        DockIcon { destination: titleRow.symbol; ink: dashboard.lavender; Layout.preferredWidth: 26; Layout.preferredHeight: 26 }
-        Heading { Layout.fillWidth: true; text: titleRow.title; font.pixelSize: 24; font.weight: Font.Bold; elide: Text.ElideRight }
+        ExpressiveIcon { symbol: titleRow.symbol; alignmentTarget: sectionTitleText; alignmentContext: "heading"; ink: dashboard.lavender; Layout.alignment: Qt.AlignVCenter }
+        Heading { id: sectionTitleText; Layout.fillWidth: true; text: titleRow.title; font.pixelSize: 24; font.weight: Font.Bold; elide: Text.ElideRight }
         OutlinedPillButton {
             visible: !!titleRow.link
             text: titleRow.link
@@ -118,8 +119,7 @@ Item {
     component StatCard: ExpressiveStat {
         property alias label: stat.caption
         id: stat
-        implicitHeight: dashboard.shortWindow ? 78 : 94
-        iconExtent: dashboard.shortWindow ? 44 : 55
+
         valueSize: dashboard.shortWindow ? 28 : Theme.typeSize.metric
         iconColor: dashboard.lavender
     }
@@ -143,7 +143,7 @@ Item {
         required property color swatch
         Layout.fillWidth: true
         spacing: 10
-        Rectangle { implicitWidth: 15; implicitHeight: 15; radius: 4; color: legend.swatch }
+        Rectangle { implicitWidth: 15; implicitHeight: 15; radius: AppShape.extraSmall; color: legend.swatch }
         Body { Layout.fillWidth: true; text: legend.label; elide: Text.ElideRight }
         Body {
             text: legend.amount + " (" + Math.round(100 * legend.amount / Math.max(1, dashboard.stats.total)) + "%)"
@@ -159,13 +159,13 @@ Item {
         readonly property int rate: Math.round(100 * entry.correct / Math.max(1, total))
         Layout.fillWidth: true
         implicitHeight: dashboard.shortWindow || dashboard.stackedPanels ? 51 : 64
-        radius: 15
+        radius: AppShape.large
 
         RowLayout {
             anchors.fill: parent
             anchors.margins: 9
             spacing: 12
-            IconTile { symbol: activity.symbol; extent: dashboard.shortWindow || dashboard.stackedPanels ? 33 : 43 }
+            IconTile { symbol: activity.symbol; variant: "set" }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -191,7 +191,7 @@ Item {
                     padding: 4
                     text: Number((activity.entry.points ?? activity.entry.correct).toFixed(2)) + " pts · "
                           + activity.entry.correct + " / " + activity.total
-                    background: Rectangle { color: Theme.dashboardContainerHigh; radius: 10 }
+                    background: Rectangle { color: Theme.dashboardContainerHigh; radius: AppShape.medium }
                 }
                 Meter { Layout.fillWidth: true; percent: activity.rate }
             }
@@ -204,7 +204,7 @@ Item {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         implicitHeight: dashboard.shortWindow || dashboard.stackedPanels ? 78 : 110
-        radius: 13
+        radius: AppShape.medium
 
         ColumnLayout {
             anchors.fill: parent
@@ -213,7 +213,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 7
-                DockIcon { destination: tile.entry.icon; ink: dashboard.lavender }
+                Icon { destination: tile.entry.icon; variant: "status"; ink: dashboard.lavender }
                 Caption { Layout.fillWidth: true; text: tile.entry.title; elide: Text.ElideRight }
             }
             Item { Layout.fillHeight: true }
@@ -230,13 +230,13 @@ Item {
 
     component NextTestCard: TonalCard {
         implicitHeight: dashboard.shortWindow ? 68 : 90
-        topRightRadius: 18
+        topRightRadius: AppShape.large
 
         RowLayout {
             anchors.fill: parent
             anchors.margins: 11
             spacing: 10
-            IconTile { symbol: 34; extent: 48; shaded: false }
+            IconTile { symbol: 34; shaded: false }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
@@ -308,7 +308,7 @@ Item {
 
             GridLayout {
                 Layout.fillWidth: true
-                columns: content.width < 720 ? 2 : 4
+                columns: IconContext.metricColumns(width, 4, columnSpacing)
                 rowSpacing: 9
                 columnSpacing: 12
                 StatCard { label: "Total Attempts"; value: String(dashboard.stats.totalAttempts); symbol: 35 }

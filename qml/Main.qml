@@ -45,28 +45,41 @@ ApplicationWindow {
     readonly property color successLine: dark ? "#8ed5a7" : "#387751"
     property double duration: 15 * 60
     property int mode: 4
+    property var dashboardSnapshot: null
+    property bool studyLoaded: false
+    readonly property bool libraryLooksLikeSample: bank.length === Exam.questions.length
+        && bank[0]?.prompt === Exam.questions[0].prompt && !savedSets.length && !history.length
     onModeChanged: {
+        if (mode !== 4 && dashboardSnapshot)
+            loadStudyData()
         if (mode !== 2 && finished)
             clearCompletedReview()
     }
     readonly property bool dashboardOpen: mode === 4
     readonly property bool simulatorLanding: mode === 2 && !active && !finished
     readonly property var excludedQuestions: excludedForTest(preferences.skipPreviouslyWrong)
-    readonly property var simulatorPlan: aiBackend.simulatorPlan(bank, savedSets, excludedQuestions,
+    readonly property var simulatorPlan: aiBackend.simulatorPlan(bankMetadata, savedSets, excludedQuestions,
         preferences.simulatorSource, plannedTest?.setId || "", preferences.simulatorCount,
-        preferences.simulatorMinutes)
+        preferences.simulatorMinutes, false)
     readonly property double setsPracticeDuration: preferences.setPracticeMinutes * 60
     readonly property double setsExamDeadline: active && !untimed ? deadline : 0
     onSetsExamDeadlineChanged: aiBackend.setSetsExamDeadline(setsExamDeadline)
     readonly property bool previewDashboard: preferences.dashboardDataMode === 1
         || (preferences.dashboardDataMode < 0 && !active && !pendingAttempt && !savedSets.length && !history.length
-            && bank.length === Exam.questions.length && bank[0]?.prompt === Exam.questions[0].prompt)
+            && (dashboardSnapshot ? dashboardSnapshot.sample : libraryLooksLikeSample))
     readonly property bool simulatorUntimed: preferences.simulatorTiming === "untimed"
         || (preferences.simulatorTiming === "" && preferences.simulatorUntimed)
         || (preferences.simulatorTiming !== "timed" && simulatorPlan.untimed)
-    readonly property bool reduceUiMotion: preferences.reduceMotion || aiBackend.systemReducedMotion
+    Binding { target: Motion; property: "preference"; value: preferences.motionIntensity >= 0 ? preferences.motionIntensity : preferences.reduceMotion ? 1 : 2 }
+    Binding { target: Motion; property: "systemReduced"; value: aiBackend.systemReducedMotion }
+    readonly property bool reduceUiMotion: !Motion.spatial
     readonly property string backgroundAiStatus: importDialog.backgroundProgress
     property var bank: []
+    readonly property var bankMetadata: bank.map(question => ({
+        uid: question.uid, exam: question.exam, topic: question.topic,
+        section: question.section, difficulty: question.difficulty, type: question.type,
+        keyCount: question.correct?.length ?? 0, hasChoices: (question.choices?.length ?? 0) > 0
+    }))
     property var savedSets: []
     property var plannedTest: null
     property double plannerTime: Date.now()
@@ -142,22 +155,23 @@ ApplicationWindow {
     property bool showScoreSummary: false
     property bool showQuestionMap: true
     property bool showHint: false
-    readonly property int motionMs: reduceUiMotion ? 0 : 180
+    readonly property int motionMs: Motion.standard
     property string notice: ""
     property string analyticsStatus: ""
     property bool analyticsWriting: false
     readonly property var bankExams: Array.from(new Set(bank.map(item => item.exam).filter(Boolean))).sort()
     readonly property var bankSections: Array.from(new Set(bank.map(item => item.section))).sort()
     readonly property int keyedCount: bank.filter(Practice.keyed).length
-    readonly property int masteredCount: new Set(bank.filter(isMastered).map(answerId)).size
+    readonly property var masteredQuestions: Object.keys(answerHistory.correct).length ? bank.filter(isMastered) : []
+    readonly property var masteredUids: masteredQuestions.map(question => question.uid)
+    readonly property int masteredCount: new Set(masteredQuestions.map(answerId)).size
     property var lastResult: null
     property var lastMissed: []
     property var lastWrong: []
     property var lastReview: null
     property var attemptReviews: ({})
     property string reviewSessionId: ""
-    readonly property var displayedReview: attemptReviews[reviewSessionId]
-        || (lastResult?.sessionId === reviewSessionId ? lastReview : null)
+    readonly property var displayedReview: reviewSessionId ? storedReview(reviewSessionId) : null
     readonly property var displayedResult: reviewSessionId
         ? history.find(result => result.sessionId === reviewSessionId) || lastResult : lastResult
     readonly property var displayedWrong: displayedReview && reviewSessionId !== (lastResult?.sessionId || "")
@@ -184,7 +198,7 @@ ApplicationWindow {
     readonly property bool revealCurrentAnswer: finished || answerChecked
     onCurrentChanged: {
         showHint = false
-        page.resetQuestionScroll()
+        page?.resetQuestionScroll()
         if (active) {
             recordQuestionTime()
             timingIndex = current
@@ -221,6 +235,7 @@ ApplicationWindow {
         property string nextTestName: ""
         property string nextTestSetId: ""
         property bool reduceMotion: false
+        property int motionIntensity: -1
         property string simulatorSource: ""
         property int simulatorCount: 0
         property double simulatorMinutes: 0
@@ -264,10 +279,12 @@ ApplicationWindow {
             library.pendingRestoredCheckpoint = restoredCheckpoint
         if (!aiBackend.saveLibrary(JSON.stringify(library)))
             return false
+        attemptReviews = aiBackend.savedReviewReferences()
         if (pending) {
             answerHistory = pending
             flushAnswerHistory()
         }
+        Qt.callLater(rememberDashboard)
         if (completionSavePending) {
             completionSavePending = false
             if (!aiBackend.saveAttempt(""))
@@ -303,8 +320,16 @@ ApplicationWindow {
             return
         }
         if (Object.keys(mastered).length || history.length || lastWrong.length) {
-            const recovered = AnswerHistory.migrate(bank, lastReview, lastResult?.sessionId,
-                lastWrong, history, mastered, masteryId, answerId, masteryRevision, attemptReviews)
+            const expanded = aiBackend.expandReviews(JSON.stringify({
+                attemptReviews, lastReview, lastResult
+            }))
+            if (!expanded) {
+                notice = "Could not recover answer history from saved reviews."
+                return
+            }
+            const recovery = JSON.parse(expanded)
+            const recovered = AnswerHistory.migrate(bank, recovery.lastReview, lastResult?.sessionId,
+                lastWrong, history, mastered, masteryId, answerId, masteryRevision, recovery.attemptReviews)
             if (!saveDatabase(librarySnapshot(), recovered)) {
                 answerHistory = recovered
                 answerHistoryPending = true
@@ -426,6 +451,38 @@ ApplicationWindow {
             finish()
     }
 
+    function openWorkspace() {
+        studyLoaded = false
+        dashboardSnapshot = null
+        const cached = aiBackend.loadDashboardSnapshot()
+        if (cached.stats && mode === 4) {
+            dashboardSnapshot = cached
+            plannedTest = validPlan(cached.plan) ? cached.plan || null : null
+            refreshPlan()
+        } else {
+            loadStudyData()
+        }
+    }
+
+    function loadStudyData() {
+        if (studyLoaded)
+            return
+        studyLoaded = true
+        initialize()
+        dashboardSnapshot = null
+        rememberDashboard()
+    }
+
+    function rememberDashboard() {
+        if (!studyLoaded || pendingAttempt || restoreCheckpointPending || answerHistoryPending)
+            return
+        aiBackend.saveDashboardSnapshot({
+            stats: aiBackend.dashboardStats(history, bankMetadata, masteredUids),
+            plan: plannedTest,
+            sample: libraryLooksLikeSample
+        })
+    }
+
     function initialize() {
         const source = aiBackend.loadLibrary()
         if (source) {
@@ -435,11 +492,11 @@ ApplicationWindow {
                     throw new Error("Missing question bank")
                 const tagIndex = QuestionImport.existingTagIndex(data.bank)
                 const legacyPlan = loadPlannedTest(data)
-                bank = data.bank.map(question => {
-                    const difficulty = QuestionImport.difficultyName(question.difficulty)
-                    const tags = QuestionImport.reuseTags(question.tags, tagIndex)
-                    return Object.assign({}, question, {difficulty: difficulty || question.difficulty, tags})
-                })
+                for (const question of data.bank) {
+                    question.difficulty = QuestionImport.difficultyName(question.difficulty) || question.difficulty
+                    question.tags = QuestionImport.reuseTags(question.tags, tagIndex)
+                }
+                bank = data.bank
                 savedSets = (data.savedSets || []).map(set => set.setId ? set : Object.assign({}, set, { setId: newSetId() }))
                 mastered = migrateMastery(data.mastered || {})
                 masteryRevisions = data.masteryRevisions || {}
@@ -522,6 +579,10 @@ ApplicationWindow {
         plannerTime = now
         if (!plannedTestDue || plannedTest.notified)
             return
+        if (dashboardSnapshot) {
+            loadStudyData()
+            return
+        }
         if (savePlan(Object.assign({}, plannedTest, { notified: true }))) {
             notice = plannedTest.name + " is due."
             aiBackend.notifyTestDue(plannedTest.name)
@@ -540,6 +601,7 @@ ApplicationWindow {
             notice = "Backup data was restored. The checkpoint still needs to be written."
             return false
         }
+        attemptReviews = aiBackend.savedReviewReferences()
         restoreCheckpointPending = false
         pendingAttempt = restoredCheckpoint
         restoredCheckpoint = null
@@ -645,7 +707,7 @@ ApplicationWindow {
         answerHistory = AnswerHistory.empty()
         answerHistoryPending = false
         selectedForSet = {}
-        setWorkspace.resetDraft()
+        setWorkspace?.resetDraft()
         initialize()
         mode = 3
         backupToRestore = null
@@ -860,7 +922,7 @@ ApplicationWindow {
         if (resetBank) {
             plannedTest = null
             preferences.simulatorSource = ""
-            setWorkspace.resetDraft()
+            setWorkspace?.resetDraft()
             annotations = {}
             flashcards = []
             importHistory = []
@@ -1094,7 +1156,7 @@ ApplicationWindow {
         finished = false
         active = true
         mode = 2
-        page.resetQuestionScroll()
+        page?.resetQuestionScroll()
         checkpoint()
     }
 
@@ -1221,8 +1283,7 @@ ApplicationWindow {
         return attempts.map(entry => {
             if (typeof entry.flagged === "boolean" || !entry.sessionId)
                 return entry
-            const review = attemptReviews[entry.sessionId]
-                || (lastResult?.sessionId === entry.sessionId ? lastReview : null)
+            const review = storedReview(entry.sessionId)
             if (!review?.flags)
                 return entry
             const items = reviewQuestions(review)
@@ -1421,7 +1482,7 @@ ApplicationWindow {
         lastResult = stats
         reviewSessionId = sessionId
         finished = true
-        resultPage.filter = stats.wrong ? "wrong" : stats.blank ? "blank" : stats.pending ? "pending" : "correct"
+        resultsFilter = stats.wrong ? "wrong" : stats.blank ? "blank" : stats.pending ? "pending" : "correct"
         showScoreSummary = true
         const missed = []
         const wrong = []
@@ -1451,7 +1512,19 @@ ApplicationWindow {
         }
         current = 0
         mode = 2
-        page.resetQuestionScroll()
+        page?.resetQuestionScroll()
+    }
+
+    function storedReview(id) {
+        const reference = attemptReviews[id]
+        if (reference && typeof reference === "object")
+            return reference
+        if (lastResult?.sessionId === id && lastReview)
+            return lastReview
+        if (typeof reference !== "string")
+            return null
+        const data = aiBackend.loadReview(reference)
+        return data ? JSON.parse(data) : null
     }
 
     function canReview(id) {
@@ -1465,8 +1538,8 @@ ApplicationWindow {
     function reviewAttempt(id) {
         if (active || !canReview(id))
             return
-        const review = attemptReviews[id] || lastReview
-        const items = reviewQuestions(review)
+        const review = storedReview(id)
+        const items = review ? reviewQuestions(review) : []
         if (!items.length || items.some(item => !item)) {
             notice = "Some questions from this attempt are unavailable."
             return
@@ -1517,11 +1590,15 @@ ApplicationWindow {
             resumeAttempt()
             return
         }
-        const plan = simulatorPlan
+        const plan = aiBackend.simulatorPlan(bankMetadata, savedSets, excludedQuestions,
+            preferences.simulatorSource, plannedTest?.setId || "", preferences.simulatorCount,
+            preferences.simulatorMinutes, true)
         if (!plan.canStart)
             return
-        const items = plan.mixed ? Practice.chooseMixed(plan.pool, plan.count, preferences.simulatorShuffle)
-                                 : Practice.choose(plan.pool, plan.count, preferences.simulatorShuffle)
+        const byId = new Map(bank.map(question => [question.uid, question]))
+        const pool = plan.pool.map(uid => byId.get(uid)).filter(Boolean)
+        const items = plan.mixed ? Practice.chooseMixed(pool, plan.count, preferences.simulatorShuffle)
+                                 : Practice.choose(pool, plan.count, preferences.simulatorShuffle)
         begin(items, plan.title, plan.minutes, simulatorUntimed, plan.marking || defaultMarking)
     }
 
@@ -1533,6 +1610,8 @@ ApplicationWindow {
     }
 
     function clearCompletedReview() {
+        if (typeof attemptReviews[lastResult?.sessionId] === "string")
+            lastReview = null
         finished = false
         reviewSessionId = ""
         showScoreSummary = false
@@ -1586,7 +1665,7 @@ ApplicationWindow {
         if (!promptForDatabase && aiBackend.configuredDatabaseFolder) {
             const error = aiBackend.openConfiguredDatabase()
             if (!error) {
-                initialize()
+                openWorkspace()
                 return
             }
             databaseSetup.problem = error
@@ -1594,7 +1673,7 @@ ApplicationWindow {
         databaseSetup.open()
     }
     onClosing: close => {
-        if (setWorkspace.hasUnsavedDraft) {
+        if (setWorkspace?.hasUnsavedDraft) {
             close.accepted = false
             setWorkspace.confirmClose(() => app.close())
             return
@@ -1602,6 +1681,7 @@ ApplicationWindow {
         checkpoint()
         if (answerHistoryPending)
             persist()
+        rememberDashboard()
     }
 
 
@@ -1672,24 +1752,7 @@ ApplicationWindow {
 
     component Field: ExpressiveField {}
 
-    component Select: SurfaceSelect {
-        id: select
-        implicitHeight: 35
-        leftPadding: 12
-        rightPadding: 31
-        indicator: Label {
-            x: select.width - width - 12
-            anchors.verticalCenter: parent.verticalCenter
-            color: app.muted
-            text: "⌄"
-            font.pixelSize: 18
-        }
-        background: Surface {
-            fillColor: select.down || select.hovered ? app.tint : app.layer
-            radius: 12
-            borderColor: select.activeFocus ? app.accent : "transparent"
-        }
-    }
+    component Select: SurfaceSelect {}
 
     component FilterSelect: Select {
         id: filterSelect
@@ -1741,6 +1804,11 @@ ApplicationWindow {
     }
 
     readonly property Item workspaceBody: workspace.workspace
+    readonly property Item bankWorkspace: bankLoader.item
+    readonly property Item setWorkspace: setsLoader.item
+    readonly property Item page: sessionLoader.item
+    property string resultsFilter: "wrong"
+    property bool resultsSectionsExpanded: false
 
     MainShell {
         id: workspace
@@ -1761,6 +1829,8 @@ ApplicationWindow {
                 app.mode = destination
         }
         onAction: (name, trigger) => {
+            if (["import", "reset", "studio"].includes(name))
+                app.loadStudyData()
             switch (name) {
             case "import": importDialog.open(); break
             case "ai": providerDialog.open(); break
@@ -1769,7 +1839,7 @@ ApplicationWindow {
             case "clocks": clocksPanel.openAt(trigger); break
             case "reset": resetHub.openAt(trigger); break
             case "notifications": simulatorStatus.openAt(trigger); break
-            case "search": app.mode = 0; Qt.callLater(bankWorkspace.focusSearch); break
+            case "search": app.mode = 0; Qt.callLater(() => bankWorkspace?.focusSearch()); break
             case "studio": studioDialog.open(); break
             case "submit": confirmation.open(); break
             case "preview": preferences.dashboardDataMode = app.previewDashboard ? 0 : 1; break
@@ -1789,87 +1859,89 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 currentIndex: app.mode
-                onCurrentIndexChanged: workspaceMotion.restart()
-                NumberAnimation on opacity {
-                    id: workspaceMotion
-                    from: app.motionMs ? 0.96 : 1
-                    to: 1
-                    duration: app.motionMs
-                    easing.type: Easing.OutCubic
-                }
 
-                QuestionBank {
-                    id: bankWorkspace
+                Loader {
+                    id: bankLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    controller: app
-                    core: aiBackend
-                    dark: app.dark
-                    reducedMotion: app.reduceUiMotion
-                    preview: preferences.dashboardDataMode === 1
-                    aiAvailable: !app.aiBusy
-                    selectedFillFields: importDialog.selectedFields
-                    onConfigureFill: fillFieldSettings.open()
-                    onUseLiveBank: preferences.dashboardDataMode = 0
-                    onShowPreview: preferences.dashboardDataMode = 1
-                    onEdit: question => questionEditor.edit(question)
-                    onNotes: question => noteEditor.edit(question)
-                    onKey: question => {
-                        keyEditor.item = question
-                        keyEditor.indices = []
-                        keyEditor.open()
-                    }
-                    onBuildPicked: {
-                        setWorkspace.usePicked()
-                        app.mode = 1
-                    }
-                    onFillEntireBank: importDialog.startMetadataBatch("")
-                    onBatchMetadata: tagBatchDialog.open()
-                    onRequestMetadata: question => app.requestBankMetadata(question)
-                    onDuplicate: question => {
-                        const copy = Object.assign({}, question, {uid: newSetId(), addedAt: Date.now()})
-                        bank = bank.concat(copy)
-                        if (persist())
-                            bankWorkspace.reveal(copy)
-                        else
-                            bank = bank.filter(item => item.uid !== copy.uid)
+                    property bool visited: false
+                    active: visited || app.mode === 0
+                    onLoaded: Qt.callLater(() => bankLoader.visited = true)
+                    sourceComponent: QuestionBank {
+                        controller: app
+                        core: aiBackend
+                        dark: app.dark
+                        reducedMotion: app.reduceUiMotion
+                        preview: preferences.dashboardDataMode === 1
+                        aiAvailable: !app.aiBusy
+                        selectedFillFields: importDialog.selectedFields
+                        onConfigureFill: fillFieldSettings.open()
+                        onUseLiveBank: preferences.dashboardDataMode = 0
+                        onShowPreview: preferences.dashboardDataMode = 1
+                        onEdit: question => questionEditor.edit(question)
+                        onNotes: question => noteEditor.edit(question)
+                        onKey: question => {
+                            keyEditor.item = question
+                            keyEditor.indices = []
+                            keyEditor.open()
+                        }
+                        onBuildPicked: {
+                            app.mode = 1
+                            setWorkspace?.usePicked()
+                        }
+                        onFillEntireBank: importDialog.startMetadataBatch("")
+                        onBatchMetadata: tagBatchDialog.open()
+                        onRequestMetadata: question => app.requestBankMetadata(question)
+                        onDuplicate: question => {
+                            const copy = Object.assign({}, question, {uid: newSetId(), addedAt: Date.now()})
+                            bank = bank.concat(copy)
+                            if (persist())
+                                bankWorkspace.reveal(copy)
+                            else
+                                bank = bank.filter(item => item.uid !== copy.uid)
+                        }
                     }
                 }
 
-                Sets {
-                    id: setWorkspace
+                Loader {
+                    id: setsLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    controller: app
-                    core: aiBackend
-                    dark: app.dark
-                    reducedMotion: app.reduceUiMotion
-                    preview: app.previewDashboard
-                    skipMastered: aiBackend.skipMastered
-                    skipPreviouslyWrong: preferences.skipPreviouslyWrong
-                    onNavigate: mode => app.mode = mode
-                    onEditOptions: set => setEditor.edit(app.savedSets.findIndex(item => item.setId === set.setId))
-                    onRequestedPreview: setPreview.open()
-                    onSkipChanged: enabled => aiBackend.skipMastered = enabled
-                    onSkipWrongChanged: enabled => preferences.skipPreviouslyWrong = enabled
-                    onImportSet: {
-                        if (!importDialog.busy)
-                            importDialog.asSet = true
-                        importDialog.open()
-                    }
-                    onShowImports: importHistoryPanel.open()
-                    onGenerate: studioDialog.open()
-                    onPracticeSettings: {
-                        setsPracticeMinutesField.text = String(preferences.setPracticeMinutes)
-                        setsTimerPanel.open()
+                    property bool visited: false
+                    active: visited || app.mode === 1
+                    onLoaded: Qt.callLater(() => setsLoader.visited = true)
+                    sourceComponent: Sets {
+                        controller: app
+                        core: aiBackend
+                        dark: app.dark
+                        reducedMotion: app.reduceUiMotion
+                        preview: app.previewDashboard
+                        skipMastered: aiBackend.skipMastered
+                        skipPreviouslyWrong: preferences.skipPreviouslyWrong
+                        onNavigate: mode => app.mode = mode
+                        onEditOptions: set => setEditor.edit(app.savedSets.findIndex(item => item.setId === set.setId))
+                        onRequestedPreview: setPreview.open()
+                        onSkipChanged: enabled => aiBackend.skipMastered = enabled
+                        onSkipWrongChanged: enabled => preferences.skipPreviouslyWrong = enabled
+                        onImportSet: {
+                            if (!importDialog.busy)
+                                importDialog.asSet = true
+                            importDialog.open()
+                        }
+                        onShowImports: importHistoryPanel.open()
+                        onGenerate: studioDialog.open()
+                        onPracticeSettings: {
+                            setsPracticeMinutesField.text = String(preferences.setPracticeMinutes)
+                            setsTimerPanel.open()
+                        }
                     }
                 }
 
-                Item {
-                    SimulatorStart {
-                        anchors.fill: parent
-                        id: simulatorStart
-                        visible: app.simulatorLanding
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: app.simulatorLanding
+                    sourceComponent: SimulatorStart {
                         dark: app.dark
                         motion: app.reduceUiMotion ? 0 : Theme.duration
                         plan: app.simulatorPlan
@@ -1892,81 +1964,96 @@ ApplicationWindow {
                     }
                 }
 
-                Analytics {
+                Loader {
+                    id: analyticsLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    controller: app
-                    core: aiBackend
-                    dark: app.dark
-                    motion: app.reduceUiMotion ? 0 : Theme.duration
-                    preview: app.previewDashboard
-                    onReviewRequested: id => app.reviewAttempt(id)
-                    onStudyAction: name => {
-                        switch (name) {
-                        case "backup": backupMenu.open(); break
-                        case "flashcards": flashcardReview.showNext(); break
-                        case "mistakes": mistakeReport.open(); break
-                        case "review": app.reviewLast(); break
-                        case "retry": {
-                            app.begin(app.lastWrong.filter(Practice.eligible), "Missed questions", 15, false, null, false, true)
-                            break
-                        }
-                        case "answer-history": answerHistoryMenu.open(); break
+                    property bool visited: false
+                    active: visited || app.mode === 3
+                    onLoaded: Qt.callLater(() => analyticsLoader.visited = true)
+                    sourceComponent: Analytics {
+                        controller: app
+                        core: aiBackend
+                        dark: app.dark
+                        motion: app.reduceUiMotion ? 0 : Theme.duration
+                        preview: app.previewDashboard
+                        onReviewRequested: id => app.reviewAttempt(id)
+                        onStudyAction: name => {
+                            switch (name) {
+                            case "backup": backupMenu.open(); break
+                            case "flashcards": flashcardReview.showNext(); break
+                            case "mistakes": mistakeReport.open(); break
+                            case "review": app.reviewLast(); break
+                            case "retry": {
+                                app.begin(app.lastWrong.filter(Practice.eligible), "Missed questions", 15, false, null, false, true)
+                                break
+                            }
+                            case "answer-history": answerHistoryMenu.open(); break
+                            }
                         }
                     }
                 }
 
-                Dashboard {
-                    id: dashboard
+                Loader {
+                    id: dashboardLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    controller: app
-                    core: aiBackend
-                    dark: app.dark
-                    preview: app.previewDashboard
-                    reducedMotion: app.reduceUiMotion
-                    nextTestTime: app.plannedTest?.time || 0
-                    nextTestName: app.plannedTest?.name || ""
-                    nextTestDue: app.plannedTestDue
+                    property bool visited: false
+                    active: visited || app.mode === 4
+                    onLoaded: Qt.callLater(() => dashboardLoader.visited = true)
+                    sourceComponent: Dashboard {
+                        controller: app
+                        core: aiBackend
+                        dark: app.dark
+                        preview: app.previewDashboard
+                        reducedMotion: app.reduceUiMotion
+                        nextTestTime: app.plannedTest?.time || 0
+                        nextTestName: app.plannedTest?.name || ""
+                        nextTestDue: app.plannedTestDue
 
-                    onNavigate: destination => app.mode = destination
-                    onScheduleTest: scheduler.openPlanner()
-                    onStartTest: {
-                        if (app.active)
-                            app.mode = 2
-                        else if (app.pendingAttempt)
-                            app.resumeAttempt()
-                        else
-                            app.returnToSimulatorStart()
-                    }
-                    onPracticeMode: {
-                        if (app.active)
-                            app.mode = 2
-                        else if (app.pendingAttempt)
-                            app.resumeAttempt()
-                        else
-                            app.begin(Practice.choose(app.bank.filter(item => Practice.eligible(item) && app.keepForPractice(item)),
-                                                     12, true), "Untimed practice", 15, true)
+                        onNavigate: destination => app.mode = destination
+                        onScheduleTest: { app.loadStudyData(); scheduler.openPlanner() }
+                        onStartTest: {
+                            if (app.active)
+                                app.mode = 2
+                            else if (app.pendingAttempt)
+                                app.resumeAttempt()
+                            else
+                                app.returnToSimulatorStart()
+                        }
+                        onPracticeMode: {
+                            app.loadStudyData()
+                            if (app.active)
+                                app.mode = 2
+                            else if (app.pendingAttempt)
+                                app.resumeAttempt()
+                            else
+                                app.begin(Practice.choose(app.bank.filter(item => Practice.eligible(item) && app.keepForPractice(item)),
+                                                         12, true), "Untimed practice", 15, true)
+                        }
                     }
                 }
             }
         }
     }
 
-    Panel {
+    DeferredPanel {
         id: backupMenu
-        title: "Database backup"
-        width: Math.min(app.width - 36, 420)
-        body: ColumnLayout {
-            Action {
-                text: "Export full backup"
-                enabled: !app.analyticsWriting
-                onClicked: { backupMenu.close(); backupDialog.open() }
-            }
-            Action {
-                text: "Restore from backup…"
-                enabled: !app.active && !app.aiBusy && !app.analyticsWriting
-                onClicked: { backupMenu.close(); restoreBackupDialog.open() }
+        sourceComponent: Panel {
+            id: panel
+            title: "Database backup"
+            width: Math.min(app.width - 36, 420)
+            body: ColumnLayout {
+                Action {
+                    text: "Export full backup"
+                    enabled: !app.analyticsWriting
+                    onClicked: { panel.close(); backupDialog.open() }
+                }
+                Action {
+                    text: "Restore from backup…"
+                    enabled: !app.active && !app.aiBusy && !app.analyticsWriting
+                    onClicked: { panel.close(); restoreBackupDialog.open() }
+                }
             }
         }
     }
@@ -2094,35 +2181,43 @@ ApplicationWindow {
         }
     }
 
-    SimulatorResults {
-        id: resultPage
+    Loader {
         parent: app.workspaceBody
         z: 1
-        visible: app.mode === 2 && app.finished && app.showScoreSummary && !!app.displayedResult
+        active: app.mode === 2 && app.finished && app.showScoreSummary && !!app.displayedResult
         anchors.fill: parent
-        controller: app
-        onReviewRequested: index => {
-            if (index >= 0)
-                app.current = index
-            app.showScoreSummary = false
+        sourceComponent: SimulatorResults {
+            controller: app
+            filter: app.resultsFilter
+            sectionsExpanded: app.resultsSectionsExpanded
+            onFilterChanged: app.resultsFilter = filter
+            onSectionsExpandedChanged: app.resultsSectionsExpanded = sectionsExpanded
+            onReviewRequested: index => {
+                if (index >= 0)
+                    app.current = index
+                app.showScoreSummary = false
+            }
+            onRetakeRequested: resetConfirmation.ask("restart")
+            onRetryRequested: items => app.retake(items, "Missed questions", app.duration / 60,
+                                                  app.untimed, app.marking, true)
+            onNewTestRequested: app.returnToSimulatorStart()
+            onAnalyticsRequested: app.mode = 3
+            onExportRequested: exportDialog.openFor(false)
         }
-        onRetakeRequested: resetConfirmation.ask("restart")
-        onRetryRequested: items => app.retake(items, "Missed questions", app.duration / 60,
-                                              app.untimed, app.marking, true)
-        onNewTestRequested: app.returnToSimulatorStart()
-        onAnalyticsRequested: app.mode = 3
-        onExportRequested: exportDialog.openFor(false)
     }
 
-    SimulatorSession {
-        id: page
+    Loader {
+        id: sessionLoader
+        readonly property var sessionController: app
         parent: app.workspaceBody
         z: 1
-        visible: app.mode === 2 && app.questions.length > 0 && !app.showScoreSummary
+        active: app.mode === 2 && app.questions.length > 0 && !app.showScoreSummary
         anchors.fill: parent
-        controller: app
-        onSubmitRequested: confirmation.open()
-        onNotesRequested: question => noteEditor.edit(question)
+        sourceComponent: SimulatorSession {
+            controller: sessionLoader.sessionController
+            onSubmitRequested: confirmation.open()
+            onNotesRequested: question => noteEditor.edit(question)
+        }
     }
 
     NativeDialogs.FileDialog {
@@ -2172,6 +2267,12 @@ ApplicationWindow {
             if (!form.modelField.text.trim() && discovered.length === 1)
                 form.modelField.text = discovered[0]
         }
+        function onStudioChunk(text) {
+            if (!app.studioBusy)
+                return
+            studioOutput.insert(studioOutput.length, text)
+            studioStatus.text = "Receiving response…"
+        }
         function onNormalized(result, error) {
             const block = result.match(/```(?:json)?\s*([\s\S]*?)```/i)
             const response = block ? block[1] : result
@@ -2216,6 +2317,30 @@ ApplicationWindow {
 
     component Panel: ExpressiveDialog {}
 
+    component DeferredPanel: Loader {
+        id: deferred
+        active: false
+
+        function open() {
+            active = true
+            item.open()
+        }
+        function openAt(trigger) {
+            active = true
+            item.openAt(trigger)
+        }
+
+        Connections {
+            target: deferred.item
+            function onClosed() {
+                Qt.callLater(() => {
+                    if (deferred.item && !deferred.item.visible)
+                        deferred.active = false
+                })
+            }
+        }
+    }
+
     NativeDialogs.FolderDialog {
         id: databasePicker
         title: "Choose the database folder"
@@ -2233,7 +2358,7 @@ ApplicationWindow {
             problem = error
             if (error)
                 return
-            app.initialize()
+            app.openWorkspace()
             close()
         }
 
@@ -2272,30 +2397,33 @@ ApplicationWindow {
         }
     }
 
-    Panel {
+    DeferredPanel {
         id: diagnosticsPanel
-        title: "Storage & diagnostics"
-        width: Math.min(app.width - 36, 540)
-        body: ColumnLayout {
-            spacing: 10
-            Copy { Layout.fillWidth: true; text: "Database folder" }
-            Field { Layout.fillWidth: true; readOnly: true; text: aiBackend.databaseFolder; Accessible.name: "Database folder" }
-            Copy { Layout.fillWidth: true; text: "Log file" }
-            Field {
-                Layout.fillWidth: true
-                readOnly: true
-                text: diagnosticLogPath || "Logging to the terminal"
-                Accessible.name: "Log file"
+        sourceComponent: Panel {
+            id: panel
+            title: "Storage & diagnostics"
+            width: Math.min(app.width - 36, 540)
+            body: ColumnLayout {
+                spacing: 10
+                Copy { Layout.fillWidth: true; text: "Database folder" }
+                Field { Layout.fillWidth: true; readOnly: true; text: aiBackend.databaseFolder; Accessible.name: "Database folder" }
+                Copy { Layout.fillWidth: true; text: "Log file" }
+                Field {
+                    Layout.fillWidth: true
+                    readOnly: true
+                    text: diagnosticLogPath || "Logging to the terminal"
+                    Accessible.name: "Log file"
+                }
             }
-        }
 
-        footer: ExpressiveActions {
-            Action {
-                text: "Copy log path"
-                visible: !!diagnosticLogPath
-                onClicked: aiBackend.copyText(diagnosticLogPath)
+            footer: ExpressiveActions {
+                Action {
+                    text: "Copy log path"
+                    visible: !!diagnosticLogPath
+                    onClicked: aiBackend.copyText(diagnosticLogPath)
+                }
+                Action { text: "Done"; primary: true; onClicked: panel.close() }
             }
-            Action { text: "Done"; primary: true; onClicked: diagnosticsPanel.close() }
         }
     }
 
@@ -2308,7 +2436,10 @@ ApplicationWindow {
         closePolicy: app.studioBusy ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
 
         function complete(raw, response, error) {
-            studioOutput.text = error || raw
+            if (studioOutput.text !== (error || raw))
+                studioOutput.text = error || raw
+            else if (!error)
+                responseMotion.play()
             if (!error && requestTask === 0) {
                 const parsed = QuestionImport.normalize(response)
                 generated = parsed.questions.filter(Practice.keyed)
@@ -2361,13 +2492,36 @@ ApplicationWindow {
                 clip: true
                 ExpressiveEditor {
                     id: studioOutput
+                    opacity: responseMotion.opacity
+                    transform: Translate { y: responseMotion.offset }
                     readOnly: true
-                    placeholderText: "The model’s response will appear here."
+                    placeholderText: app.studioBusy ? "" : "The model’s response will appear here."
+                    Column {
+                        width: Math.max(0, parent.width - Mui.spacing(4))
+                        x: Mui.spacing(2)
+                        y: Mui.spacing(2)
+                        spacing: Mui.spacing(1)
+                        visible: app.studioBusy && !studioOutput.length
+                        ExpressiveSkeleton { width: parent.width * 0.95 }
+                        ExpressiveSkeleton { width: parent.width * 0.82 }
+                        ExpressiveSkeleton { width: parent.width * 0.55 }
+                    }
                     textFormat: TextEdit.PlainText
                     wrapMode: TextEdit.Wrap
                 }
             }
+            ExpressiveProgress {
+                Layout.fillWidth: true
+                visible: app.studioBusy
+                indeterminate: true
+                Accessible.name: "Waiting for AI response"
+            }
             Copy { id: studioStatus; Layout.fillWidth: true }
+            MotionCue { id: responseMotion; permitted: studioDialog.visible }
+            Connections {
+                target: studioOutput
+                function onTextChanged() { if (studioDialog.visible && !app.studioBusy && studioOutput.text) responseMotion.play() }
+            }
         }
 
         footer: ExpressiveActions {
@@ -2534,7 +2688,7 @@ ApplicationWindow {
                     RowLayout {
                         anchors.fill: parent
                         anchors.margins: 8
-                        DockIcon { destination: 5; ink: app.accent }
+                        Icon { destination: 5; ink: app.accent }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0
@@ -2598,8 +2752,8 @@ ApplicationWindow {
 
             Copy {
                 Layout.fillWidth: true
-                text: setWorkspace.picks.length + " questions · "
-                      + (setWorkspace.untimed ? "Untimed" : setWorkspace.minutes + " min")
+                text: (setWorkspace?.picks.length ?? 0) + " questions · "
+                      + (setWorkspace?.untimed ? "Untimed" : (setWorkspace?.minutes ?? 0) + " min")
             }
             ListView {
                 id: draftQuestions
@@ -2607,7 +2761,7 @@ ApplicationWindow {
                 Layout.preferredHeight: 300
                 clip: true
                 spacing: 5
-                model: setWorkspace.picks
+                model: setWorkspace?.picks ?? []
                 ScrollBar.vertical: ScrollBar {}
                 delegate: Surface {
                     id: draftQuestion
@@ -2640,7 +2794,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Action { glyph: 13; text: setPreview.adjusting ? "Stop adjusting" : "Adjust selection"; onClicked: setPreview.adjusting = !setPreview.adjusting }
-                Action { visible: setPreview.adjusting; glyph: 6; text: "Clear exclusions"; enabled: Object.keys(setWorkspace.excluded).length > 0; onClicked: setWorkspace.clearExclusions() }
+                Action { visible: setPreview.adjusting; glyph: 6; text: "Clear exclusions"; enabled: Object.keys(setWorkspace?.excluded ?? {}).length > 0; onClicked: setWorkspace.clearExclusions() }
                 Item { Layout.fillWidth: true }
                 Action { glyph: 16; text: "Done"; primary: true; onClicked: setPreview.close() }
             }
@@ -2696,7 +2850,7 @@ ApplicationWindow {
             spacing: 10
             Copy {
                 Layout.fillWidth: true
-                text: importDialog.bankFillCandidates(tagExam.currentIndex > 0 ? tagExam.currentText : "").length
+                text: (tagBatchDialog.visible ? importDialog.bankFillCandidates(tagExam.currentIndex > 0 ? tagExam.currentText : "").length : 0)
                     + " questions have missing fields. Missing or malformed answer keys go first."
             }
             Select {
@@ -3023,7 +3177,15 @@ ApplicationWindow {
                 Layout.preferredHeight: 165
                 contentWidth: availableWidth
                 clip: true
+                MotionCue { id: cardMotion; permitted: flashcardReview.visible }
+                Connections {
+                    target: flashcardReview
+                    function onRevealedChanged() { if (flashcardReview.revealed) cardMotion.play(1, Motion.travel * 3) }
+                    function onCardChanged() { cardMotion.reset() }
+                }
                 Copy {
+                    opacity: cardMotion.opacity
+                    transform: Rotation { origin.x: cardScroll.width / 2; axis.y: 1; angle: cardMotion.offset }
                     width: cardScroll.availableWidth
                     text: !flashcardReview.card ? "No flashcards due. Create cards from a question’s Notes panel."
                           : flashcardReview.displayedCard.front + (flashcardReview.revealed ? "\n\n" + flashcardReview.displayedCard.back : "")
@@ -3284,7 +3446,21 @@ ApplicationWindow {
                             Action { glyph: 18; text: "Light"; primary: !app.dark; onClicked: app.dark = false }
                             Action { glyph: 19; text: "Dark"; primary: app.dark; onClicked: app.dark = true }
                         }
-                        Toggle { text: "Reduce motion"; checked: preferences.reduceMotion; onToggled: preferences.reduceMotion = checked }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Copy { text: "Animation intensity" }
+                            ExpressiveSegments {
+                                Layout.fillWidth: true
+                                options: [{label: "Off"}, {label: "Reduced"}, {label: "Balanced"}, {label: "Expressive"}]
+                                currentIndex: Motion.preference
+                                onActivated: index => preferences.motionIntensity = index
+                            }
+                            Copy {
+                                Layout.fillWidth: true
+                                visible: Motion.systemReduced && Motion.preference > 1
+                                text: "Your system preference limits animations to Reduced."
+                            }
+                        }
                         Toggle { text: "Skip mastered questions everywhere"; checked: aiBackend.skipMastered; onToggled: aiBackend.skipMastered = checked }
                         Toggle { text: "Skip previously wrong questions"; checked: preferences.skipPreviouslyWrong; onToggled: preferences.skipPreviouslyWrong = checked }
                         RowLayout {
@@ -3316,6 +3492,7 @@ ApplicationWindow {
                     themeSettings.reset()
                     app.dark = true
                     preferences.reduceMotion = false
+                    preferences.motionIntensity = -1
                     accentField.text = Theme.settings.accent
                     appearanceDialog.imageStatus = ""
                 }
@@ -4013,7 +4190,7 @@ ApplicationWindow {
                     Layout.preferredHeight: 84
                     contentWidth: availableWidth
                     clip: true
-                    background: Surface { fillColor: app.layer; radius: 8; borderColor: app.line }
+                    background: Surface { fillColor: app.layer; radius: AppShape.small; borderColor: app.line }
                     ExpressiveEditor {
                         id: sourceText
                         placeholderText: "Paste JSON, JSON Lines, CSV, or text"
@@ -4507,9 +4684,9 @@ ApplicationWindow {
         width: Math.min(app.width - 40, 490)
         readonly property string source: setupSet.currentValue || ""
         readonly property bool untimed: setupTiming.currentIndex === 2 || (setupTiming.currentIndex === 0 && poolPlan.untimed)
-        readonly property var poolPlan: app.simulatorPlan.sources.length
-            ? aiBackend.simulatorPlan(app.bank, app.savedSets, app.excludedForTest(setupSkipWrong.checked),
-                source, app.plannedTest?.setId || "", 0, 0) : app.simulatorPlan
+        readonly property var poolPlan: visible && app.simulatorPlan.sources.length
+            ? aiBackend.simulatorPlan(app.bankMetadata, app.savedSets, app.excludedForTest(setupSkipWrong.checked),
+                source, app.plannedTest?.setId || "", 0, 0, false) : app.simulatorPlan
 
         function openSetup() {
             setupSet.currentIndex = Math.max(0, setupSet.indexOfValue(preferences.simulatorSource))
@@ -4774,41 +4951,44 @@ ApplicationWindow {
         }
     }
 
-    Panel {
+    DeferredPanel {
         id: resetHub
-        title: "Reset & restore"
-        width: Math.min(app.width - 40, 506)
+        sourceComponent: Panel {
+            id: panel
+            title: "Reset & restore"
+            width: Math.min(app.width - 40, 506)
 
-        body: ColumnLayout {
-            spacing: 10
-            Repeater {
-                model: [
-                    { operation: "restart", glyph: 6, label: "Restart test", detail: "Same questions, empty answers, full time limit." },
-                    { operation: "progress", glyph: 2, label: "Clear practice progress", detail: "Clear attempts and mastery. Keep questions and sets." },
-                    { operation: "bank", glyph: 0, label: "Restore sample bank", detail: "Replace your bank with the included aptitude questions." },
-                    { operation: "bankOnly", glyph: 7, label: "Clear only question bank", detail: "Remove questions from the bank. Keep saved sets and practice progress. Sets need matching questions in the bank to run." },
-                    { operation: "empty", glyph: 7, label: "Clear all questions and progress", detail: "Empty the bank, sets, attempts, notes, and flashcards." }
-                ]
-                ColumnLayout {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    spacing: 4
-                    Action {
+            body: ColumnLayout {
+                spacing: 10
+                Repeater {
+                    model: [
+                        { operation: "restart", glyph: 6, label: "Restart test", detail: "Same questions, empty answers, full time limit." },
+                        { operation: "progress", glyph: 2, label: "Clear practice progress", detail: "Clear attempts and mastery. Keep questions and sets." },
+                        { operation: "bank", glyph: 0, label: "Restore sample bank", detail: "Replace your bank with the included aptitude questions." },
+                        { operation: "bankOnly", glyph: 7, label: "Clear only question bank", detail: "Remove questions from the bank. Keep saved sets and practice progress. Sets need matching questions in the bank to run." },
+                        { operation: "empty", glyph: 7, label: "Clear all questions and progress", detail: "Empty the bank, sets, attempts, notes, and flashcards." }
+                    ]
+                    ColumnLayout {
+                        required property var modelData
                         Layout.fillWidth: true
-                        glyph: modelData.glyph
-                        leftAligned: true
-                        destructive: modelData.operation === "empty" || modelData.operation === "bankOnly"
-                        text: modelData.label
-                        enabled: modelData.operation === "bankOnly" ? app.bank.length > 0 : modelData.operation !== "restart" || app.questions.length > 0 || !!app.pendingAttempt
-                        onClicked: {
-                            resetHub.close()
-                            resetConfirmation.ask(modelData.operation)
+                        spacing: 4
+                        Action {
+                            Layout.fillWidth: true
+                            glyph: modelData.glyph
+                            leftAligned: true
+                            destructive: modelData.operation === "empty" || modelData.operation === "bankOnly"
+                            text: modelData.label
+                            enabled: modelData.operation === "bankOnly" ? app.bank.length > 0 : modelData.operation !== "restart" || app.questions.length > 0 || !!app.pendingAttempt
+                            onClicked: {
+                                panel.close()
+                                resetConfirmation.ask(modelData.operation)
+                            }
                         }
+                        Copy { Layout.fillWidth: true; text: modelData.detail; font.pixelSize: 12; leftPadding: 10 }
                     }
-                    Copy { Layout.fillWidth: true; text: modelData.detail; font.pixelSize: 12; leftPadding: 10 }
                 }
+                Action { glyph: 16; text: "Done"; Layout.alignment: Qt.AlignRight; onClicked: panel.close() }
             }
-            Action { glyph: 16; text: "Done"; Layout.alignment: Qt.AlignRight; onClicked: resetHub.close() }
         }
     }
 

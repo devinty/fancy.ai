@@ -39,6 +39,8 @@ core.*
 /exports/
 /backups/
 *.json
+*.json.*
+*.ndjson
 *.jsonl
 *.csv
 *.sqlite*

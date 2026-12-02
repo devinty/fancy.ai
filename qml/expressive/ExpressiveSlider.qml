@@ -10,12 +10,12 @@ Slider {
         implicitWidth: 120
         implicitHeight: Theme.progressHeight
         height: implicitHeight
-        radius: height / 2
+        radius: AppShape.full(width, height)
         color: Theme.dashboardContainerHighest
         Rectangle {
             width: parent.width * control.visualPosition
             height: parent.height
-            radius: height / 2
+            radius: AppShape.full(width, height)
             color: Theme.dashboardAccent
         }
     }
@@ -24,8 +24,10 @@ Slider {
         y: control.topPadding + (control.availableHeight - height) / 2
         implicitWidth: Theme.iconMedium
         implicitHeight: width
-        radius: width / 2
+        radius: AppShape.full(width, height)
         color: Theme.dashboardAccent
+        scale: control.pressed ? Motion.pressedScale : 1
+        Behavior on scale { enabled: Motion.spatial; MotionSpring { epsilon: 0.001 } }
         border.width: control.visualFocus ? 2 : 0
         border.color: Theme.dashboardOnAccent
     }

@@ -10,7 +10,7 @@ Item {
     signal submitRequested
     signal notesRequested(var question)
 
-    readonly property bool narrow: width < 850
+    readonly property bool narrow: width < Mui.breakpoint.md
     readonly property color ink: Theme.dashboardInk
     readonly property color accent: Theme.dashboardAccent
     readonly property color pendingInk: Theme.dashboardPending
@@ -59,7 +59,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 13
-                ExpressiveIcon { symbol: 14; extent: session.narrow ? 44 : 64 }
+                ExpressiveIcon { symbol: 14 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
@@ -78,8 +78,8 @@ Item {
             ExpressiveSurface {
                 Layout.fillWidth: true
                 implicitHeight: sessionBar.implicitHeight + 22
-                radius: 25
-                bottomRightRadius: 19
+                radius: AppShape.container
+                bottomRightRadius: AppShape.large
                 GridLayout {
                     id: sessionBar
                     anchors.left: parent.left
@@ -94,7 +94,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 9
-                        ExpressiveIcon { symbol: 1; extent: session.narrow ? 42 : 56 }
+                        ExpressiveIcon { symbol: 1; variant: "set" }
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -126,7 +126,7 @@ Item {
                         ExpressiveSurface {
                             role: "raised"
                             followOpacity: false
-                            radius: height / 2
+                            radius: AppShape.full(width, height)
                             implicitWidth: clockRow.implicitWidth + 23
                             implicitHeight: 45
                             color: !app.untimed && app.remaining <= 60 ? app.dangerSurface : tone
@@ -134,8 +134,9 @@ Item {
                                 id: clockRow
                                 anchors.centerIn: parent
                                 spacing: 7
-                                DockIcon { destination: 10; ink: Theme.dashboardAccent; Layout.preferredWidth: 23; Layout.preferredHeight: 23 }
+                                Icon { destination: 10; variant: "status"; ink: Theme.dashboardAccent; alignmentTarget: clockLabel; alignmentContext: "timer label"; Layout.alignment: Qt.AlignVCenter }
                                 ExpressiveText {
+                                    id: clockLabel
                                     role: "title"
                                     color: !app.untimed && app.remaining <= 60 ? app.danger : session.ink
                                     text: app.untimed ? app.elapsedText : app.timeText
@@ -174,7 +175,7 @@ Item {
                     Layout.fillHeight: true
                     Layout.preferredWidth: 1
                     Layout.minimumHeight: session.narrow ? 465 : 405
-                    radius: 27
+                    radius: AppShape.container
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -208,14 +209,14 @@ Item {
                                     Layout.fillWidth: true
                                     text: app.question.scenario || ""
                                     color: Theme.dashboardMuted
-                                    lineHeight: 1.20
+                                    lineHeightRatio: 1.20
                                 }
                                 ExamText {
                                     Layout.fillWidth: true
                                     text: app.question.prompt
                                     role: "headline"
                                     font.pixelSize: session.narrow ? 19 : 23
-                                    lineHeight: 1.18
+                                    lineHeightRatio: 1.18
                                 }
                                 ExpressiveText {
                                     visible: app.active && !app.answerChecked && app.question.correct.length > 1 && app.question.choices.length > 0
@@ -294,37 +295,22 @@ Item {
                                         onClicked: app.selectAnswer(index)
 
                                         background: Rectangle {
-                                            radius: choice.down ? 14 : 24
+                                            radius: choice.down ? AppShape.medium : AppShape.extraLarge
                                             color: choice.correct || choice.wrong
                                                 ? Theme.mix(Theme.dashboardContainerLow, choice.stateInk, 0.17)
                                                 : choice.selected ? Theme.dashboardAccentContainer
                                                 : choice.hovered ? Theme.dashboardContainerHigh : Theme.dashboardContainerLow
+                                            Behavior on color { ColorAnimation { duration: Motion.quick } }
+                                            Behavior on radius { enabled: Motion.spatial; MotionSpring {} }
                                             border.width: choice.visualFocus ? 2 : 0
                                             border.color: choice.stateInk
                                         }
                                         contentItem: RowLayout {
                                             spacing: 11
-                                            Rectangle {
-                                                implicitWidth: 20
-                                                implicitHeight: 20
-                                                radius: choice.multiple ? 4 : 10
-                                                color: choice.multiple && choice.selected ? choice.stateInk : "transparent"
-                                                border.color: choice.stateInk
-                                                border.width: 2
-                                                Rectangle {
-                                                    visible: !choice.multiple && (choice.selected || choice.correct)
-                                                    anchors.centerIn: parent
-                                                    width: 8
-                                                    height: 8
-                                                    radius: 4
-                                                    color: choice.stateInk
-                                                }
-                                                ExpressiveText {
-                                                    visible: choice.multiple && choice.selected
-                                                    anchors.centerIn: parent
-                                                    text: "✓"
-                                                    color: Theme.dashboardOnAccent
-                                                }
+                                            ExpressiveChoiceIndicator {
+                                                checked: choice.selected || choice.correct
+                                                multiple: choice.multiple
+                                                ink: choice.stateInk
                                             }
                                             ExpressiveText {
                                                 text: (choice.index < 26 ? String.fromCharCode(65 + choice.index) : String(choice.index + 1)) + "."
@@ -332,11 +318,12 @@ Item {
                                                 role: "label"
                                             }
                                             ExamText { Layout.fillWidth: true; text: choice.modelData; font.pixelSize: 17 }
-                                            ExpressiveText {
+                                            Icon {
                                                 visible: choice.correct || choice.wrong
-                                                text: choice.correct ? "✓" : "×"
-                                                color: choice.stateInk
-                                                font.pixelSize: 20
+                                                variant: "status"
+                                                Layout.alignment: Qt.AlignVCenter
+                                                destination: choice.correct ? 16 : 58
+                                                ink: choice.stateInk
                                             }
                                         }
                                     }
@@ -347,7 +334,7 @@ Item {
                                     visible: app.showHint && app.active && !app.answerChecked && !!app.question.hint
                                     text: app.question.hint || ""
                                     padding: 10
-                                    background: Rectangle { radius: 14; color: Theme.dashboardContainerHigh }
+                                    background: Rectangle { radius: AppShape.medium; color: Theme.dashboardContainerHigh }
                                 }
 
                                 ExamText {
@@ -445,8 +432,8 @@ Item {
                     Layout.preferredWidth: session.narrow ? 1 : 305
                     Layout.minimumWidth: session.narrow ? 0 : 265
                     implicitHeight: session.narrow ? 320 : 370
-                    radius: 26
-                    bottomLeftRadius: 15
+                    radius: AppShape.container
+                    bottomLeftRadius: AppShape.large
                     ColumnLayout {
                         anchors.fill: parent
                         anchors.margins: 17
@@ -454,17 +441,18 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 7
-                            ExpressiveIcon { symbol: 3; extent: 37 }
+                            ExpressiveIcon { symbol: 3 }
                             ExpressiveText { text: app.finished ? "Answer review" : "Test progress"; role: "title" }
                         }
                         ExpressiveText { text: app.answered + " of " + app.questions.length + " answered"; role: "body" }
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: 8
-                            radius: 4
+                            radius: AppShape.extraSmall
                             color: Theme.dashboardContainerHighest
                             Rectangle {
                                 width: parent.width * app.answered / Math.max(1, app.questions.length)
+                                Behavior on width { enabled: Motion.spatial; MotionSpring {} }
                                 height: parent.height
                                 radius: parent.radius
                                 color: session.accent
@@ -502,7 +490,7 @@ Item {
                                         viewport.contentY = 0
                                 }
                                 background: Rectangle {
-                                    radius: jump.down ? 9 : 14
+                                    radius: jump.down ? AppShape.small : AppShape.medium
                                     color: jump.currentQuestion ? session.accent
                                         : jump.answeredQuestion ? Theme.dashboardAccentContainer
                                         : jump.hovered ? Theme.dashboardContainerHighest : Theme.dashboardContainerLow
@@ -512,7 +500,7 @@ Item {
                                         anchors.right: parent.right
                                         anchors.top: parent.top
                                         anchors.margins: 4
-                                        width: 7; height: 7; radius: 4
+                                        width: 7; height: 7; radius: AppShape.extraSmall
                                         visible: !!app.flags[jump.index]
                                         color: session.pendingInk
                                         border.width: jump.currentQuestion ? 1 : 0
@@ -533,7 +521,7 @@ Item {
                                 Row {
                                     required property var modelData
                                     spacing: 4
-                                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: 4; color: modelData.tone }
+                                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: AppShape.extraSmall; color: modelData.tone }
                                     ExpressiveText { text: modelData.label; role: "caption"; font.pixelSize: 11 }
                                 }
                             }

@@ -1,5 +1,8 @@
 #include "Backend.h"
 
+#include <sqlite3.h>
+#include <QCryptographicHash>
+
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QDateTime>
@@ -9,6 +12,7 @@
 #include <QSettings>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <QSet>
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +30,7 @@
 
 Backend::Backend(QObject *parent) : QObject(parent)
 {
+    bankSearchWorker.setMaxThreadCount(1);
     elapsedClock.start();
     const auto savedFolder = configuredDatabaseFolder();
     const auto legacyFolder = savedFolder.isEmpty() ? defaultDatabaseFolder() : savedFolder;
@@ -36,7 +41,6 @@ Backend::Backend(QObject *parent) : QObject(parent)
     if (bootId.open(QIODevice::ReadOnly))
         m_clockBootId = QString::fromUtf8(bootId.read(64)).trimmed();
 #endif
-    localNetwork.setProxy(QNetworkProxy::NoProxy);
     analyticsWriter.setMaxThreadCount(1);
     m_skipMastered = QSettings().value("skipMastered", false).toBool();
     setsClock.setInterval(200);
@@ -307,7 +311,7 @@ void Backend::setSkipMastered(bool enabled)
 
 QVariantMap Backend::simulatorPlan(const QVariantList &bank, const QVariantList &sets,
                                     const QStringList &excluded, const QString &source,
-                                    const QString &plannedSet, int limit, double minutes) const
+                                    const QString &plannedSet, int limit, double minutes, bool includePool) const
 {
     QVariantList sources{QVariantMap{{"id", ""}, {"label", "Automatic"}}, QVariantMap{{"id", "bank"}, {"label", "Question bank"}}};
     QHash<QString, QVariantMap> availableSets;
@@ -340,7 +344,7 @@ QVariantMap Backend::simulatorPlan(const QVariantList &bank, const QVariantList 
             automaticOrder.append(id);
             sources.append(QVariantMap{{"id", id}, {"label", name}});
         }
-        if (skipped.contains(uid) || (question.value("correct").toList().isEmpty()
+        if (skipped.contains(uid) || (question.value("keyCount").toInt() == 0
                 && question.value("type") != QStringLiteral("descriptive")))
             continue;
         byId.insert(uid, value);
@@ -364,17 +368,23 @@ QVariantMap Backend::simulatorPlan(const QVariantList &bank, const QVariantList 
         if (mixed) {
             for (const auto &value : pool) {
                 const auto question = value.toMap();
-                if (!question.value("choices").toList().isEmpty()) {
-                    const auto keys = question.value("correct").toList().size();
+                if (question.value("hasChoices").toBool()) {
+                    const auto keys = question.value("keyCount").toInt();
                     single |= keys == 1;
                     multi |= keys > 1;
                 }
             }
         }
+        QStringList poolIds;
+        if (includePool) {
+            poolIds.reserve(pool.size());
+            for (const auto &value : pool)
+                poolIds.append(value.toMap().value("uid").toString());
+        }
         const int target = limit > 0 ? limit : id == "bank" ? 12 : int(pool.size());
         const int count = std::min(target, int(pool.size()));
         const double defaultMinutes = set.value("minutes", 15).toDouble();
-        return QVariantMap{{"sources", sources}, {"title", title}, {"pool", pool}, {"count", count},
+        return QVariantMap{{"sources", sources}, {"title", title}, {"pool", poolIds}, {"count", count},
             {"minutes", minutes > 0 ? minutes : defaultMinutes > 0 ? defaultMinutes : 15},
             {"mixed", mixed}, {"canStart", count > 0 && (!mixed || (count >= 2 && single && multi))},
             {"untimed", set.value("untimed", false)}, {"marking", set.value("marking")}};
@@ -389,6 +399,17 @@ QVariantMap Backend::simulatorPlan(const QVariantList &bank, const QVariantList 
             return candidate;
     }
     return plan("bank");
+}
+
+QNetworkAccessManager &Backend::networkFor(bool local)
+{
+    auto &manager = local ? localNetwork : network;
+    if (!manager) {
+        manager = std::make_unique<QNetworkAccessManager>();
+        if (local)
+            manager->setProxy(QNetworkProxy::NoProxy);
+    }
+    return *manager;
 }
 
 QVariantMap Backend::analytics(const QVariantList &history, bool preview) const
@@ -453,8 +474,8 @@ QVariantMap Backend::bankSample() const
             {"shares", QVariantList{6, 11, 78, 5}}};
 }
 
-QVariantMap Backend::bankFilter(const QVariantList &questions, const QVariantMap &annotations,
-                               const QStringList &mastered, const QVariantMap &filters) const
+static QVariantMap filterBank(const QVariantList &questions, const QVariantMap &annotations,
+                               const QStringList &mastered, const QVariantMap &filters)
 {
     const QSet<QString> solved(mastered.cbegin(), mastered.cend());
     const auto query = filters.value("query").toString().trimmed();
@@ -465,15 +486,22 @@ QVariantMap Backend::bankFilter(const QVariantList &questions, const QVariantMap
     const auto type = filters.value("type").toString();
     QVariantList matches;
     int saved = 0, favorites = 0, recent = 0, suspectedDuplicates = 0;
-    const QStringList metadataFields{"section", "topic", "difficulty", "exam", "tag"};
+    const bool limitSource = filters.value("limitSource").toBool();
+    QList<QPair<QString, QString>> metadata;
+    for (const auto &field : {QStringLiteral("section"), QStringLiteral("topic"), QStringLiteral("difficulty"), QStringLiteral("exam")}) {
+        const auto desired = filters.value(field).toString();
+        if (!desired.isEmpty())
+            metadata.append({field, desired});
+    }
+    const auto tag = filters.value("tag").toString();
     const QStringList searchFields{"prompt", "scenario", "topic", "section", "exam", "sourceId", "difficulty"};
     auto hasValue = [](const QVariantList &values, const QString &value) {
         return std::any_of(values.begin(), values.end(), [&](const QVariant &entry) {
             return entry.toString().compare(value, Qt::CaseInsensitive) == 0;
         });
     };
-    for (const auto &value : questions) {
-        const auto question = value.toMap();
+    for (qsizetype index = 0; index < questions.size(); ++index) {
+        const auto question = questions.at(index).toMap();
         const auto uid = question.value("uid").toString();
         const auto record = annotations.value(uid).toMap();
         const bool bookmarked = record.value("bookmarked").toBool(), favorite = record.value("favorite").toBool();
@@ -483,22 +511,21 @@ QVariantMap Backend::bankFilter(const QVariantList &questions, const QVariantMap
         saved += bookmarked;
         favorites += favorite;
         recent += fresh;
-        const auto tags = question.value("tags").toList();
-        const int keys = question.value("correct").toList().size();
-        const bool choice = !question.value("choices").toList().isEmpty();
-        const auto actualType = choice ? (keys > 1 ? QStringLiteral("multi") : QStringLiteral("single")) : question.value("type").toString();
-        if ((filters.value("limitSource").toBool() && !source.contains(uid))
+        const bool keyed = question.value("keyed").toBool();
+        const auto actualType = question.value("type").toString();
+        if ((limitSource && !source.contains(uid))
             || (scope == 1 && !bookmarked) || (scope == 2 && !favorite) || (scope == 3 && !fresh)
             || (scope == 4 && !suspectedDuplicate)
-            || (key == 1 && !keys) || (key == 2 && keys) || (key == 3 && !solved.contains(uid))
+            || (key == 1 && !keyed) || (key == 2 && keyed) || (key == 3 && !solved.contains(uid))
             || (!type.isEmpty() && type != actualType))
             continue;
-        const bool mismatch = std::any_of(metadataFields.begin(), metadataFields.end(), [&](const QString &field) {
-            const auto desired = filters.value(field).toString();
-            return !desired.isEmpty() && (field == "tag" ? !hasValue(tags, desired)
-                    : question.value(field).toString().compare(desired, Qt::CaseInsensitive) != 0);
+        const bool mismatch = std::any_of(metadata.cbegin(), metadata.cend(), [&](const auto &field) {
+            return question.value(field.first).toString().compare(field.second, Qt::CaseInsensitive) != 0;
         });
         if (mismatch)
+            continue;
+        const auto tags = tag.isEmpty() && query.isEmpty() ? QVariantList{} : question.value("tags").toList();
+        if (!tag.isEmpty() && !hasValue(tags, tag))
             continue;
         const bool searchMatch = query.isEmpty() || std::any_of(searchFields.begin(), searchFields.end(), [&](const QString &field) {
             return question.value(field).toString().contains(query, Qt::CaseInsensitive);
@@ -506,10 +533,27 @@ QVariantMap Backend::bankFilter(const QVariantList &questions, const QVariantMap
             return tag.toString().contains(query, Qt::CaseInsensitive);
         });
         if (searchMatch)
-            matches.append(value);
+            matches.append(index);
     }
     return {{"matches", matches}, {"saved", saved}, {"favorites", favorites}, {"recent", recent},
             {"suspectedDuplicates", suspectedDuplicates}};
+}
+
+void Backend::setBankSearchSource(const QVariantList &questions)
+{
+    bankSearchSource = questions;
+}
+
+void Backend::searchBank(int revision, const QVariantMap &annotations,
+                         const QStringList &mastered, const QVariantMap &filters)
+{
+    bankSearchWorker.clear();
+    bankSearchWorker.start([this, revision, source = bankSearchSource, annotations, mastered, filters] {
+        const auto result = filterBank(source, annotations, mastered, filters);
+        QMetaObject::invokeMethod(this, [this, revision, result] {
+            emit bankSearchFinished(revision, result);
+        }, Qt::QueuedConnection);
+    });
 }
 
 QVariantList Backend::optionShares(const QVariantList &history, const QString &uid,
@@ -755,6 +799,79 @@ bool writeJson(const QString &path, const QString &contents)
     qWarning() << "Could not write" << path << file.errorString();
     return false;
 }
+
+// Reference keys are immutable. Commit SQLite first and publish references with
+// QSaveFile second so an interrupted write cannot change an existing review.
+class ReviewArchive
+{
+public:
+    explicit ReviewArchive(const QString &folder, bool writing)
+    {
+        sqlite3 *database = nullptr;
+        const auto path = QDir(folder).filePath("reviews.sqlite3").toUtf8();
+        const int flags = writing ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY;
+        const int status = sqlite3_open_v2(path.constData(), &database, flags, nullptr);
+        db.reset(database);
+        if (status != SQLITE_OK || (writing && !exec(
+            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID")))
+            db.reset();
+    }
+
+    bool exec(const char *sql) const { return db && sqlite3_exec(db.get(), sql, nullptr, nullptr, nullptr) == SQLITE_OK; }
+
+    bool store(const QString &key, const QByteArray &payload) const
+    {
+        auto statement = prepare("INSERT OR IGNORE INTO reviews(ref,payload) VALUES (?,?)", key);
+        return statement && sqlite3_bind_text(statement.get(), 2, payload.constData(), payload.size(), SQLITE_TRANSIENT) == SQLITE_OK
+            && sqlite3_step(statement.get()) == SQLITE_DONE;
+    }
+
+    QByteArray load(const QString &key) const
+    {
+        auto statement = prepare("SELECT payload FROM reviews WHERE ref=?", key);
+        if (!statement || sqlite3_step(statement.get()) != SQLITE_ROW)
+            return {};
+        return QByteArray(reinterpret_cast<const char *>(sqlite3_column_text(statement.get(), 0)),
+                          sqlite3_column_bytes(statement.get(), 0));
+    }
+
+private:
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db{nullptr, sqlite3_close};
+    using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+    Statement prepare(const char *sql, const QString &reference) const
+    {
+        sqlite3_stmt *raw = nullptr;
+        if (db)
+            sqlite3_prepare_v2(db.get(), sql, -1, &raw, nullptr);
+        Statement statement(raw, sqlite3_finalize);
+        const auto key = reference.toUtf8();
+        if (statement && sqlite3_bind_text(statement.get(), 1, key.constData(), key.size(), SQLITE_TRANSIENT) != SQLITE_OK)
+            statement.reset();
+        return statement;
+    }
+};
+
+QString expandedReviewLibrary(const QString &folder, const QString &contents)
+{
+    auto data = QJsonDocument::fromJson(contents.toUtf8()).object();
+    auto reviews = data.value("attemptReviews").toObject();
+    ReviewArchive archive(folder, false);
+    for (auto it = reviews.begin(); it != reviews.end(); ++it) {
+        if (!it.value().isString())
+            continue;
+        const auto review = QJsonDocument::fromJson(archive.load(it.value().toString()));
+        if (!review.isObject())
+            return {};
+        it.value() = review.object();
+    }
+    data.insert("attemptReviews", reviews);
+    const auto latestId = data.value("lastResult").toObject().value("sessionId").toString();
+    if (reviews.contains(latestId))
+        data.insert("lastReview", reviews.value(latestId));
+    return QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+}
+
 }
 
 QString Backend::defaultDatabaseFolder() const
@@ -860,20 +977,125 @@ void Backend::protectLibrary()
     m_libraryReadOnly = true;
 }
 
+namespace {
+QJsonArray dashboardStamp(const QString &folder)
+{
+    QJsonArray stamp;
+    for (const auto &name : {"library.json", "answer-history.json"}) {
+        const QFileInfo file(QDir(folder).filePath(name));
+        stamp.append(file.exists() ? file.size() : -1);
+        stamp.append(file.exists() ? file.lastModified().toMSecsSinceEpoch() : -1);
+    }
+    return stamp;
+}
+}
+
+QVariantMap Backend::loadDashboardSnapshot() const
+{
+    if (m_databaseFolder.isEmpty() || QFileInfo::exists(QDir(m_databaseFolder).filePath("attempt.json")))
+        return {};
+    QFile file(QDir(m_databaseFolder).filePath("dashboard-cache.json"));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 128 * 1024)
+        return {};
+    const auto cache = QJsonDocument::fromJson(file.readAll()).object();
+    return cache.value("version").toInt() == 1 && cache.value("stamp").toArray() == dashboardStamp(m_databaseFolder)
+        ? cache.value("snapshot").toObject().toVariantMap() : QVariantMap{};
+}
+
+void Backend::saveDashboardSnapshot(const QVariantMap &snapshot) const
+{
+    if (m_databaseFolder.isEmpty() || m_libraryReadOnly)
+        return;
+    const QJsonObject cache{{"version", 1}, {"stamp", dashboardStamp(m_databaseFolder)},
+                            {"snapshot", QJsonObject::fromVariantMap(snapshot)}};
+    writeJson(QDir(m_databaseFolder).filePath("dashboard-cache.json"),
+              QString::fromUtf8(QJsonDocument(cache).toJson(QJsonDocument::Compact)));
+}
+
 QString Backend::loadLibrary()
 {
-    return readDatabaseFile("library.json");
+    const auto contents = readDatabaseFile("library.json");
+    const auto document = QJsonDocument::fromJson(contents.toUtf8());
+    if (!document.isObject())
+        return contents;
+    const auto data = document.object();
+    const auto reviews = data.value("attemptReviews").toObject();
+    const bool needsMigration = std::any_of(reviews.constBegin(), reviews.constEnd(),
+        [](const QJsonValue &review) { return review.isObject(); })
+        || (data.value("lastReview").isObject()
+            && !data.value("lastResult").toObject().value("sessionId").toString().isEmpty());
+    if (!needsMigration)
+        return contents;
+    if (data.value("bank").isArray() && writeLibrary(contents, true))
+        return readDatabaseFile("library.json");
+    protectLibrary();
+    emit fileError(tr("Could not migrate saved reviews. The original library was kept."));
+    return contents;
+}
+
+QString Backend::loadReview(const QString &reference) const
+{
+    if (m_databaseFolder.isEmpty())
+        return {};
+    return QString::fromUtf8(ReviewArchive(m_databaseFolder, false).load(reference));
+}
+
+QString Backend::expandReviews(const QString &library) const
+{
+    return expandedReviewLibrary(m_databaseFolder, library);
+}
+
+bool Backend::writeLibrary(const QString &contents, bool preserveLegacy)
+{
+    if (m_databaseFolder.isEmpty())
+        return false;
+    auto document = QJsonDocument::fromJson(contents.toUtf8());
+    if (!document.isObject())
+        return false;
+    auto data = document.object();
+    auto reviews = data.value("attemptReviews").toObject();
+    const auto latestId = data.value("lastResult").toObject().value("sessionId").toString();
+    if (!latestId.isEmpty() && !reviews.contains(latestId) && data.value("lastReview").isObject())
+        reviews.insert(latestId, data.value("lastReview"));
+    const bool needsArchive = std::any_of(reviews.constBegin(), reviews.constEnd(),
+        [](const QJsonValue &review) { return review.isObject(); });
+    if (needsArchive) {
+        ReviewArchive archive(m_databaseFolder, true);
+        if (!archive.exec("BEGIN IMMEDIATE"))
+            return false;
+        for (auto it = reviews.begin(); it != reviews.end(); ++it) {
+            if (!it.value().isObject())
+                continue;
+            const auto payload = QJsonDocument(it.value().toObject()).toJson(QJsonDocument::Compact);
+            const auto key = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
+            if (!archive.store(key, payload))
+                return false;
+            it.value() = key;
+        }
+        if (!archive.exec("COMMIT"))
+            return false;
+    }
+    const auto path = QDir(m_databaseFolder).filePath("library.json");
+    if (preserveLegacy && needsArchive && !QFile::exists(path + ".pre-review-migration")
+        && !QFile::copy(path, path + ".pre-review-migration"))
+        return false;
+    if (reviews.contains(latestId))
+        data.remove("lastReview");
+    data.insert("attemptReviews", reviews);
+    if (!writeJson(path, QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact))))
+        return false;
+    m_savedReviewReferences = reviews.toVariantMap();
+    return true;
 }
 
 bool Backend::saveLibrary(const QString &contents)
 {
-    return !m_libraryReadOnly && !m_databaseFolder.isEmpty()
-        && writeJson(QDir(m_databaseFolder).filePath("library.json"), contents);
+    return !m_libraryReadOnly && writeLibrary(contents);
 }
 
 bool Backend::restoreLibrary(const QString &contents)
 {
-    if (m_databaseFolder.isEmpty() || !writeJson(QDir(m_databaseFolder).filePath("library.json"), contents))
+    if (!writeLibrary(contents))
         return false;
     m_libraryReadOnly = false;
     return true;
@@ -913,13 +1135,16 @@ bool Backend::saveAttempt(const QString &contents)
 
 Backend::~Backend()
 {
+    bankSearchWorker.clear();
+    bankSearchWorker.waitForDone();
     analyticsWriter.waitForDone();
 }
 
 void Backend::writeAnalyticsExport(const QUrl &url, const QString &contents, const QString &operation)
 {
-    analyticsWriter.start([this, url, contents, operation] {
-        const bool success = url.isLocalFile() && writeJson(url.toLocalFile(), contents);
+    analyticsWriter.start([this, url, contents, operation, folder = m_databaseFolder] {
+        const auto data = operation == "backup" ? expandedReviewLibrary(folder, contents) : contents;
+        const bool success = url.isLocalFile() && !data.isEmpty() && writeJson(url.toLocalFile(), data);
         QMetaObject::invokeMethod(this, [this, operation, success] {
             emit analyticsExportFinished(operation, success);
         }, Qt::QueuedConnection);
@@ -982,7 +1207,7 @@ void Backend::discoverAt(const QString &endpoint, const QString &key, const QStr
     }
     const bool tryOllamaTags = local && request.url().port() == 11434 && !ollamaTags;
     request.setTransferTimeout(local ? 2500 : 8000);
-    auto *reply = (local ? localNetwork : network).get(request);
+    auto *reply = networkFor(local).get(request);
     connect(reply, &QNetworkReply::finished, this, [this, endpoint, key, token, reply, local, tryOllamaTags, ollamaTags] {
         reply->deleteLater();
         QString error = failure(*reply);
@@ -1056,6 +1281,77 @@ void Backend::suggestFields(const QString &endpoint, const QString &key,
         "offensive steps, or unauthorized access guidance.", source);
 }
 
+namespace {
+class CompletionStream
+{
+public:
+    QString ingest(QByteArray bytes, bool final = false)
+    {
+        buffer += bytes;
+        if (final && !buffer.isEmpty())
+            buffer += '\n';
+        if (buffer.size() > 1024 * 1024) {
+            error = QStringLiteral("The AI response exceeded the streaming buffer limit.");
+            buffer.clear();
+            return {};
+        }
+
+        QString added;
+        qsizetype offset = 0;
+        while (const auto end = buffer.indexOf('\n', offset) + 1) {
+            const auto line = QByteArrayView(buffer).sliced(offset, end - offset - 1).trimmed();
+            offset = end;
+            if (!line.startsWith("data:"))
+                continue;
+            const auto data = line.sliced(5).trimmed();
+            if (data == "[DONE]") {
+                completed = true;
+                continue;
+            }
+            QJsonParseError parseError;
+            const auto event = QJsonDocument::fromJson(data.toByteArray(), &parseError).object();
+            if (parseError.error != QJsonParseError::NoError) {
+                error = QStringLiteral("The provider returned unreadable streaming data.");
+                break;
+            }
+            const auto providerError = event.value("error").toObject().value("message").toString();
+            if (!providerError.isEmpty()) {
+                error = providerError.simplified().left(320);
+                break;
+            }
+            const auto choices = event.value("choices").toArray();
+            if (choices.isEmpty())
+                continue;
+            const auto choice = choices.first().toObject();
+            const auto reason = choice.value("finish_reason").toString();
+            if (reason == "length") {
+                error = QStringLiteral("The model ran out of output space. Send a smaller excerpt.");
+                break;
+            }
+            completed = completed || !reason.isEmpty();
+            added += choice.value("delta").toObject().value("content").toString();
+        }
+        buffer.remove(0, offset);
+        if (result.size() + added.size() > 1024 * 1024) {
+            error = QStringLiteral("The AI response exceeded the streaming output limit.");
+            return {};
+        }
+        result += added;
+        return added;
+    }
+
+    QByteArray buffer;
+    QString result;
+    QString error;
+    bool completed = false;
+};
+
+bool usesEventStream(const QNetworkReply &reply)
+{
+    return reply.rawHeader("Content-Type").toLower().startsWith("text/event-stream");
+}
+}
+
 void Backend::studio(const QString &endpoint, const QString &key, const QString &model,
                      int task, const QString &source)
 {
@@ -1074,11 +1370,11 @@ void Backend::studio(const QString &endpoint, const QString &key, const QString 
         emit normalized({}, "Choose an AI Studio task.");
         return;
     }
-    requestCompletion(endpoint, key, model, instructions[task], source);
+    requestCompletion(endpoint, key, model, instructions[task], source, task != 0);
 }
 
 void Backend::requestCompletion(const QString &endpoint, const QString &key, const QString &model,
-                                const QString &instruction, const QString &source)
+                                const QString &instruction, const QString &source, bool stream)
 {
     if (normalizationReply)
         return;
@@ -1100,19 +1396,59 @@ void Backend::requestCompletion(const QString &endpoint, const QString &key, con
         QJsonObject{{"role", "system"}, {"content", instruction}},
         QJsonObject{{"role", "user"}, {"content", source}}
     };
-    const auto body = QJsonDocument(QJsonObject{{"model", model.trimmed()}, {"messages", messages}});
-    auto *reply = (isLoopback(request.url()) ? localNetwork : network).post(request, body.toJson(QJsonDocument::Compact));
+    QJsonObject payload{{"model", model.trimmed()}, {"messages", messages}};
+    if (stream)
+        payload.insert("stream", true);
+    const auto body = QJsonDocument(payload);
+    auto *reply = networkFor(isLoopback(request.url())).post(request, body.toJson(QJsonDocument::Compact));
     normalizationReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    const auto events = stream ? std::make_shared<CompletionStream>() : nullptr;
+    if (events) {
+        connect(reply, &QIODevice::readyRead, this, [this, reply, events] {
+            if (!usesEventStream(*reply) || !events->error.isEmpty())
+                return;
+            const auto added = events->ingest(reply->readAll());
+            if (!added.isEmpty())
+                emit studioChunk(added);
+            if (!events->error.isEmpty())
+                reply->abort();
+        });
+    }
+    connect(reply, &QNetworkReply::finished, this, [this, reply, events, endpoint, key, model, instruction, source] {
         normalizationReply = nullptr;
         reply->deleteLater();
+        if (events && !events->error.isEmpty()) {
+            emit normalized({}, events->error);
+            return;
+        }
         if (reply->error() == QNetworkReply::OperationCanceledError) {
             emit normalized({}, "AI request canceled.");
             return;
         }
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (events && events->result.isEmpty() && (status == 400 || status == 422 || status == 501)) {
+            const auto rejection = QJsonDocument::fromJson(reply->peek(8192)).object().value("error").toObject();
+            const auto message = rejection.value("message").toString().toLower();
+            if (rejection.value("param").toString() == "stream"
+                || (message.contains("stream") && (message.contains("unsupported") || message.contains("not support")))) {
+                requestCompletion(endpoint, key, model, instruction, source);
+                return;
+            }
+        }
         const auto error = failure(*reply);
         if (!error.isEmpty()) {
             emit normalized({}, error);
+            return;
+        }
+        if (events && usesEventStream(*reply)) {
+            events->ingest(reply->readAll(), true);
+            if (!events->error.isEmpty())
+                emit normalized({}, events->error);
+            else if (!events->completed)
+                emit normalized({}, "The provider closed the stream before completing the response.");
+            else
+                emit normalized(events->result, events->result.trimmed().isEmpty()
+                    ? "The model returned no text. Try a chat model with text output." : QString());
             return;
         }
         QJsonParseError parseError;

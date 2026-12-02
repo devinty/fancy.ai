@@ -54,14 +54,15 @@ public:
     void setSkipMastered(bool enabled);
     Q_INVOKABLE QVariantMap simulatorPlan(const QVariantList &bank, const QVariantList &sets,
                                          const QStringList &excluded, const QString &source,
-                                         const QString &plannedSet, int limit, double minutes) const;
+                                         const QString &plannedSet, int limit, double minutes, bool includePool) const;
 
     Q_INVOKABLE QVariantMap analytics(const QVariantList &history, bool preview) const;
     Q_INVOKABLE void writeAnalyticsExport(const QUrl &url, const QString &contents, const QString &operation);
 
     Q_INVOKABLE QVariantMap bankSample() const;
-    Q_INVOKABLE QVariantMap bankFilter(const QVariantList &questions, const QVariantMap &annotations,
-                                      const QStringList &mastered, const QVariantMap &filters) const;
+    Q_INVOKABLE void setBankSearchSource(const QVariantList &questions);
+    Q_INVOKABLE void searchBank(int revision, const QVariantMap &annotations,
+                                const QStringList &mastered, const QVariantMap &filters);
     Q_INVOKABLE QVariantList optionShares(const QVariantList &history, const QString &uid, const QStringList &choices, bool legacyOrderKnown) const;
     Q_INVOKABLE void copyText(const QString &text) const;
 
@@ -75,6 +76,11 @@ public:
     Q_INVOKABLE QString loadAttempt();
     Q_INVOKABLE bool saveAttempt(const QString &contents);
     Q_INVOKABLE QString loadLibrary();
+    Q_INVOKABLE QVariantMap loadDashboardSnapshot() const;
+    Q_INVOKABLE void saveDashboardSnapshot(const QVariantMap &snapshot) const;
+    Q_INVOKABLE QString loadReview(const QString &reference) const;
+    Q_INVOKABLE QString expandReviews(const QString &library) const;
+    Q_INVOKABLE QVariantMap savedReviewReferences() const { return m_savedReviewReferences; }
     Q_INVOKABLE bool saveLibrary(const QString &contents);
     Q_INVOKABLE bool restoreLibrary(const QString &contents);
     Q_INVOKABLE QString loadAnswerHistory();
@@ -92,12 +98,14 @@ public:
 
 signals:
     void databaseFolderChanged();
+    void bankSearchFinished(int revision, const QVariantMap &result);
     void analyticsExportFinished(const QString &operation, bool success);
     void skipMasteredChanged();
     void setsClockChanged();
     void setsPracticeEnded();
     void systemReducedMotionChanged();
     void modelsReady(const QString &endpoint, const QStringList &models, const QString &error, const QString &token);
+    void studioChunk(const QString &text);
     void normalized(const QString &result, const QString &error);
     void fileError(const QString &error);
 
@@ -110,6 +118,8 @@ private:
     QElapsedTimer elapsedClock;
     std::unique_ptr<QLockFile> m_databaseLock;
     bool m_libraryReadOnly = false;
+    QVariantMap m_savedReviewReferences;
+    bool writeLibrary(const QString &contents, bool preserveLegacy = false);
     void updateSetsClocks();
     QTimer setsClock;
     double m_setsExamDeadline = 0;
@@ -120,10 +130,13 @@ private:
     bool m_skipMastered = false;
     bool m_systemReducedMotion = false;
     void requestCompletion(const QString &endpoint, const QString &key, const QString &model,
-                           const QString &instruction, const QString &source);
-    QNetworkAccessManager network;
+                           const QString &instruction, const QString &source, bool stream = false);
+    QNetworkAccessManager &networkFor(bool local);
+    std::unique_ptr<QNetworkAccessManager> network;
     QNetworkReply *normalizationReply = nullptr;
-    QNetworkAccessManager localNetwork;
+    std::unique_ptr<QNetworkAccessManager> localNetwork;
     void discoverAt(const QString &endpoint, const QString &key, const QString &token, bool ollamaTags);
     QThreadPool analyticsWriter;
+    QThreadPool bankSearchWorker;
+    QVariantList bankSearchSource;
 };

@@ -21,8 +21,8 @@ Item {
     }))
     readonly property var visibleAttempts: showAllAttempts ? overview.rows : overview.rows.slice(0, 3)
     readonly property int previewAccuracy: preview ? core.bankSample().stats[3] : 0
-    readonly property bool compact: width < 880
-    readonly property bool stackedRows: width < 640
+    readonly property bool compact: width < Mui.breakpoint.md
+    readonly property bool stackedRows: width < Mui.breakpoint.sm
     property bool showAllAttempts: false
     property var selected: null
 
@@ -51,10 +51,8 @@ Item {
     component StatTile: ExpressiveStat {
         property alias icon: tile.symbol
         id: tile
-        implicitHeight: screen.compact ? 69 : 85
-        iconExtent: screen.compact ? 36 : 53
+
         valueSize: screen.compact ? 21 : 29
-        inset: screen.compact ? Theme.spaceSmall : Theme.spaceMedium
     }
 
     component SectionHeading: RowLayout {
@@ -63,8 +61,8 @@ Item {
         required property string label
         Layout.fillWidth: true
         spacing: 9
-        DockIcon { destination: section.symbol; ink: Theme.dashboardAccent; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
-        ExpressiveText { Layout.fillWidth: true; text: section.label; role: "title"; font.weight: Font.DemiBold; elide: Text.ElideRight }
+        ExpressiveIcon { symbol: section.symbol; alignmentTarget: sectionTitleText; alignmentContext: "heading"; ink: Theme.dashboardAccent; Layout.alignment: Qt.AlignVCenter }
+        ExpressiveText { id: sectionTitleText; Layout.fillWidth: true; text: section.label; role: "title"; font.weight: Font.DemiBold; elide: Text.ElideRight }
     }
 
     component ReviewMenu: SurfaceMenu {}
@@ -88,10 +86,10 @@ Item {
         Accessible.name: record.title + ", " + record.detail + ", " + record.score
         onClicked: screen.openAttempt(record)
         background: Rectangle {
-            radius: row.down ? 9 : 13
-            topLeftRadius: row.index === 0 ? 20 : radius
+            radius: row.down ? AppShape.small : AppShape.medium
+            topLeftRadius: row.index === 0 ? AppShape.large : radius
             topRightRadius: topLeftRadius
-            bottomLeftRadius: row.index === screen.visibleAttempts.length - 1 ? 20 : radius
+            bottomLeftRadius: row.index === screen.visibleAttempts.length - 1 ? AppShape.large : radius
             bottomRightRadius: bottomLeftRadius
             color: row.down ? Theme.dashboardAccentContainer
                 : row.hovered ? Theme.dashboardContainerHigh : Theme.dashboardContainerLow
@@ -104,7 +102,7 @@ Item {
             columns: screen.stackedRows ? 2 : 3
             columnSpacing: 10
             rowSpacing: 4
-            ExpressiveIcon { symbol: 1; extent: 40; Layout.rowSpan: screen.stackedRows ? 2 : 1 }
+            ExpressiveIcon { symbol: 1; variant: "set"; Layout.rowSpan: screen.stackedRows ? 2 : 1 }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -120,7 +118,7 @@ Item {
                         role: "caption"
                         font.pixelSize: 11
                         padding: 4
-                        background: Rectangle { color: Theme.dashboardContainerHigh; radius: 8 }
+                        background: Rectangle { color: Theme.dashboardContainerHigh; radius: AppShape.small }
                     }
                 }
             }
@@ -160,7 +158,7 @@ Item {
 
             ExpressiveHeading {
                 symbol: 3
-                iconExtent: screen.compact ? 48 : 62
+
                 title: "Analytics"
                 titleSize: screen.compact ? 30 : 37
                 description: "Track your performance and see where to improve."
@@ -169,7 +167,7 @@ Item {
             GridLayout {
                 visible: !screen.selected
                 Layout.fillWidth: true
-                columns: screen.compact ? 2 : 4
+                columns: IconContext.metricColumns(width, 4, columnSpacing)
                 columnSpacing: 11
                 rowSpacing: 8
                 StatTile { value: String(screen.overview.total); caption: "Completed attempts"; icon: 1 }
@@ -199,6 +197,7 @@ Item {
                     anchorItem: reviewTrigger
                     ReviewItem {
                         text: "All wrong answers"
+                        opensOverlay: true
                         enabled: screen.controller.allWrong.length > 0 || screen.controller.unavailableWrongCount > 0
                         onTriggered: screen.studyAction("mistakes")
                     }
@@ -212,7 +211,7 @@ Item {
                         enabled: screen.controller.lastWrong.length > 0 && !screen.controller.active && !screen.controller.pendingAttempt
                         onTriggered: screen.studyAction("retry")
                     }
-                    ReviewItem { text: "Flashcards"; onTriggered: screen.studyAction("flashcards") }
+                    ReviewItem { text: "Flashcards"; opensOverlay: true; onTriggered: screen.studyAction("flashcards") }
                 }
                 ExpressiveButton {
                     text: "Answer History"
@@ -233,14 +232,14 @@ Item {
                 ReviewMenu {
                     id: overflowMenu
                     anchorItem: overflowTrigger
-                    ReviewItem { text: "Backup"; enabled: !screen.controller.analyticsWriting; onTriggered: screen.studyAction("backup") }
+                    ReviewItem { text: "Backup"; opensOverlay: true; enabled: !screen.controller.analyticsWriting; onTriggered: screen.studyAction("backup") }
                 }
             }
 
             Panel {
                 visible: !screen.selected
                 implicitHeight: screen.compact ? 195 : 208
-                bottomRightRadius: 20
+                bottomRightRadius: AppShape.large
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: screen.compact ? 12 : 17
@@ -256,11 +255,8 @@ Item {
                             model: ["Last 6 attempts", "Last 12 attempts", "Last 24 attempts"]
                             currentIndex: 1
                             Accessible.name: "Score trend range"
-                            leftPadding: 12
-                            rightPadding: 25
-                            background: ExpressiveSurface { role: "raised"; followOpacity: false; radius: height / 2 }
+                            background: ExpressiveSurface { role: "raised"; followOpacity: false; radius: AppShape.full(width, height) }
                             contentItem: ExpressiveText { text: rangePicker.displayText; role: "caption"; secondary: false; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
-                            indicator: ExpressiveText { text: "⌄"; color: Theme.dashboardAccent; x: rangePicker.width - 19; anchors.verticalCenter: parent.verticalCenter }
                         }
                     }
                     ScoreTrend {
@@ -304,7 +300,9 @@ Item {
                         wrapMode: Text.WordWrap
                     }
                     ListView {
+                        reuseItems: true
                         id: historyList
+                        displaced: MotionReflow {}
                         visible: count > 0
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.min(screen.showAllAttempts ? 370 : 290,
@@ -351,6 +349,7 @@ Item {
                     SectionHeading { label: "Section performance"; symbol: 3 }
                     ExpressiveEmpty { visible: !sectionList.count; text: "No section breakdown available for this attempt."; role: "caption" }
                     ListView {
+                        reuseItems: true
                         id: sectionList
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.min(240, count * 32)

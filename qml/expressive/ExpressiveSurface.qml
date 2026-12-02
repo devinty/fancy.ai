@@ -6,5 +6,5 @@ Rectangle {
     property bool followOpacity: true
     readonly property color tone: Theme.expressiveSurface(role)
     color: Qt.rgba(tone.r, tone.g, tone.b, followOpacity ? Theme.dashboardOpacity(opacityRole) : 1)
-    radius: Theme.dashboardRadius
+    radius: AppShape.clamp(role === "nested" ? AppShape.large : AppShape.container, width, height)
 }

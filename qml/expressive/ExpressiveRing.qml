@@ -50,9 +50,9 @@ Item {
     ColumnLayout {
         anchors.centerIn: parent
         spacing: 1
-        ExpressiveText {
+        MotionMetric {
             Layout.alignment: Qt.AlignHCenter
-            text: ring.value
+            value: ring.value
             role: "metric"
             font.pixelSize: Math.min(48, Math.max(24, Math.floor(Math.min(ring.width, ring.height) * 0.26)))
         }

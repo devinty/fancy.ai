@@ -13,7 +13,19 @@ RowLayout {
     spacing: Theme.spaceExtraSmall / 2
     Accessible.role: Accessible.PageTabList
 
+    function focusNeighbor(from, direction) {
+        for (let offset = 1; offset <= group.options.length; ++offset) {
+            const index = (from + direction * offset + group.options.length) % group.options.length
+            const button = buttons.itemAt(index)
+            if (button?.enabled) {
+                button.forceActiveFocus(Qt.TabFocusReason)
+                return
+            }
+        }
+    }
+
     Repeater {
+        id: buttons
         model: group.options
         ExpressiveButton {
             required property int index
@@ -30,6 +42,10 @@ RowLayout {
             enabled: modelData.enabled ?? true
             Accessible.role: Accessible.PageTab
             Accessible.selected: filled
+            Keys.onLeftPressed: group.focusNeighbor(index, -1)
+            Keys.onRightPressed: group.focusNeighbor(index, 1)
+            Keys.onReturnPressed: group.activated(index)
+            Keys.onEnterPressed: group.activated(index)
             onClicked: group.activated(index)
         }
     }

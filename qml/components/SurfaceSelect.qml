@@ -4,58 +4,92 @@ import QtQuick.Controls
 ComboBox {
     id: control
     property bool expressive: true
+    property bool dense: true
+    implicitHeight: dense ? Mui.denseInput : Mui.input
+    leftPadding: Mui.outlinedInputInset
+    rightPadding: IconContext.glyph("input") + Mui.spacing(2)
+    contentItem: ExpressiveText {
+        text: control.displayText
+        alignmentContext: "selected value"
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
+    indicator: Icon {
+        alignmentTarget: control.contentItem
+        alignmentContext: "select label"
+        destination: 57
+        ink: Theme.dashboardMuted
+        variant: "input"
+        anchors.right: parent.right
+        anchors.rightMargin: Mui.spacing(1)
+        anchors.verticalCenter: parent.verticalCenter
+        rotation: panel.requestedOpen ? 180 : 0
+        Behavior on rotation { NumberAnimation { duration: Motion.quick; easing.type: Motion.easing } }
+    }
+    background: Rectangle {
+        property real openShape: panel.requestedOpen ? 1 : 0
+        Behavior on openShape { enabled: Motion.spatial; MotionSpring { epsilon: 0.001 } }
+        radius: AppShape.morph(AppShape.large, AppShape.medium, openShape, width, height)
+        color: control.down ? Theme.dashboardContainerHigh : Theme.dashboardContainerLow
+        border.width: control.visualFocus ? 2 : 1
+        border.color: control.visualFocus ? Theme.dashboardAccent : Theme.divider
+    }
     delegate: SurfaceMenuItem {
         width: ListView.view.width
         expressive: control.expressive
+        dense: control.dense
         text: control.textAt(index)
         highlighted: control.highlightedIndex === index
         checked: control.currentIndex === index
         required property int index
     }
+    down: pointer.pressed || panel.requestedOpen
+
+    // Popup.visible remains true during an exit. Use its requested state for a
+    // repeat click, so a new click can reverse that exit without waiting.
+    MouseArea {
+        id: pointer
+        anchors.fill: parent
+        enabled: control.enabled && !control.editable
+        onClicked: {
+            control.forceActiveFocus(Qt.MouseFocusReason)
+            if (panel.requestedOpen)
+                panel.close()
+            else
+                panel.open()
+        }
+    }
+
     popup: ExpressivePopover {
         id: panel
-        parent: Overlay.overlay
-        property point trigger: Qt.point(0, 0)
-        property real triggerWidth: control.width
-        property real below: 0
-        function positionAtTrigger() {
-            trigger = control.mapToItem(parent, 0, 0)
-            const corner = control.mapToItem(parent, control.width, control.height)
-            triggerWidth = corner.x - trigger.x
-            below = corner.y + 8
-        }
-        onAboutToShow: positionAtTrigger()
-        Connections {
-            target: panel.parent
-            enabled: panel.visible
-            function onWidthChanged() { panel.positionAtTrigger() }
-            function onHeightChanged() { panel.positionAtTrigger() }
-        }
-        width: Math.min(parent.width - 16, Math.max(165, triggerWidth))
-        x: Math.max(8, Math.min(parent.width - width - 8, trigger.x))
-        readonly property real availableBelow: parent.height - below - 8
-        readonly property real availableAbove: trigger.y - 16
-        readonly property bool upward: availableBelow < desiredHeight && availableAbove > availableBelow
-        readonly property real desiredHeight: Math.min(360, control.count * 36 + 10)
-        y: upward ? trigger.y - height - 8 : below
-        height: Math.max(0, Math.min(desiredHeight, upward ? availableAbove : availableBelow))
-        padding: 5
+        parent: control
+        anchorItem: control
+        width: Math.max(0, Math.min((overlayHost?.width ?? control.width) - 2 * Theme.overlayGap, Math.max(165, anchorWidth, control.width)))
+        readonly property real desiredHeight: Math.min(360, control.count * (control.dense ? Mui.denseMenuRow : Mui.menuRow) + topPadding + bottomPadding)
+        height: Math.min(desiredHeight, availableAnchorHeight)
+        horizontalPadding: 0
+        verticalPadding: Mui.spacing(1)
         modal: false
         dim: false
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         contentItem: ListView {
             id: options
             clip: true
-            model: panel.visible ? control.delegateModel : null
+            model: control.delegateModel
             currentIndex: control.highlightedIndex
             ScrollBar.vertical: ScrollBar {
                 width: 6
-                contentItem: Rectangle { radius: 3; color: control.expressive ? Theme.dashboardAccent : Theme.materialAccent; opacity: 0.75 }
+                contentItem: Rectangle { radius: AppShape.full(width, height); color: control.expressive ? Theme.dashboardAccent : Theme.materialAccent; opacity: 0.75 }
             }
         }
         onOpened: {
-            positionAtTrigger()
             options.positionViewAtIndex(Math.max(0, control.currentIndex), ListView.Contain)
         }
+    }
+    Loader {
+        anchors.fill: parent
+        active: AlignmentDebug.enabled
+        z: 120
+        sourceComponent: AlignmentGuide { leftInset: control.leftPadding; rightInset: control.rightPadding; topInset: control.topPadding; bottomInset: control.bottomPadding }
     }
 }

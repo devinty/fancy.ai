@@ -13,8 +13,8 @@ TextArea {
     Accessible.name: placeholderText
     background: Rectangle {
         color: Theme.dashboardContainerLow
-        radius: Theme.fieldRadius
-        border.width: editor.activeFocus ? 2 : 0
+        radius: AppShape.clamp(AppShape.large, width, height)
+        border.width: editor.activeFocus ? 2 : 1
         border.color: Theme.dashboardAccent
     }
 }

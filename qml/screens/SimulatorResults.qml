@@ -18,7 +18,7 @@ ScrollView {
     readonly property var result: controller.displayedResult
     readonly property int scoreTotal: result?.gradable ?? result?.total ?? 0
     readonly property var sections: result?.sections ?? []
-    readonly property bool compact: availableWidth < 760
+    readonly property bool compact: availableWidth < Mui.breakpoint.md
     readonly property var groups: [
         { key: "correct", name: "Correct", count: result?.correct ?? 0, color: Theme.dashboardCorrect },
         { key: "wrong", name: "Incorrect", count: result?.wrong ?? 0, color: Theme.dashboardIncorrect },
@@ -62,7 +62,7 @@ ScrollView {
         ExpressiveHeading {
             title: "Test Completed"
             symbol: 36
-            iconExtent: screen.compact ? Theme.expressiveTouch : 72
+
             titleSize: screen.compact ? Theme.typeSize.headline : Theme.typeSize.display
             description: [
                 screen.result?.title || screen.controller.examTitle,
@@ -124,7 +124,7 @@ ScrollView {
                                 Rectangle {
                                     Layout.preferredWidth: Theme.spaceMedium
                                     Layout.preferredHeight: width
-                                    radius: Theme.spaceExtraSmall
+                                    radius: AppShape.extraSmall
                                     color: parent.modelData.color
                                 }
                                 ExpressiveText { Layout.fillWidth: true; text: parent.modelData.name }
@@ -154,7 +154,7 @@ ScrollView {
                         titleRole: "title"
                         titleSize: Theme.typeSize.title
                         symbol: 3
-                        iconExtent: 34
+
                     }
                     ExpressiveButton {
                         visible: screen.compact
@@ -168,8 +168,10 @@ ScrollView {
                         onToggled: screen.sectionsExpanded = checked
                     }
                     ListView {
+                    reuseItems: true
                         visible: !screen.compact || screen.sectionsExpanded
                         id: sectionList
+                        displaced: MotionReflow {}
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.min(screen.compact ? 104 : 188, count * 34)
                         clip: true
@@ -214,7 +216,7 @@ ScrollView {
                     titleSize: screen.compact ? Theme.typeSize.label : Theme.typeSize.title
                     description: screen.compact ? "" : "Revisit your answers and read the explanations."
                     symbol: 0
-                    iconExtent: 42
+
                 }
                 ExpressiveButton {
                     Layout.alignment: Qt.AlignRight
@@ -250,7 +252,9 @@ ScrollView {
                     text: "No questions in this group."
                 }
                 ListView {
+                    reuseItems: true
                     id: questionList
+                    displaced: MotionReflow {}
                     visible: count > 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(174, contentHeight)
@@ -271,12 +275,13 @@ ScrollView {
                             ExpressiveText {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
+                                id: questionLabel
                                 text: questionRow.text
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 3
                                 elide: Text.ElideRight
                             }
-                            DockIcon { destination: 22; ink: Theme.dashboardAccent; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
+                            Icon { destination: 22; ink: Theme.dashboardAccent; variant: "action"; alignmentTarget: questionLabel; alignmentContext: "list label" }
                         }
                         background: ExpressiveSurface {
                             radius: Theme.fieldRadius
@@ -318,6 +323,7 @@ ScrollView {
         anchorItem: more
         SurfaceMenuItem {
             text: "Export Incorrect Answers as JSON"
+            opensOverlay: true
             enabled: screen.controller.displayedWrong.length > 0
             onTriggered: screen.exportRequested()
         }

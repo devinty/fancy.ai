@@ -25,7 +25,7 @@ Download a package and `SHA256SUMS` from the repository’s **Releases** page wh
 **AppImage** for x86-64 Arch Linux. This edition uses the system Qt libraries and plugins, so install them first.
 
 ```sh
-sudo pacman -S --needed qt6-declarative qt6-imageformats qt6-wayland
+sudo pacman -S --needed sqlite qt6-declarative qt6-imageformats qt6-wayland
 chmod +x fancy.ai-x86_64-system-qt.AppImage
 ./fancy.ai-x86_64-system-qt.AppImage
 ```
@@ -35,7 +35,7 @@ If FUSE is unavailable, run `./fancy.ai-x86_64-system-qt.AppImage --appimage-ext
 **Arch Linux** users can install the x86-64 package with system Qt:
 
 ```sh
-sudo pacman -U ./fancy-ai-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./fancy-ai-0.2.0-1-x86_64.pkg.tar.zst
 ```
 
 ## Get started
@@ -47,6 +47,7 @@ sudo pacman -U ./fancy-ai-0.1.0-1-x86_64.pkg.tar.zst
 5. Submit to open **Results**. Select an answer group to review individual questions, retry missed questions, or open **Analytics** for trends. Use the Analytics overflow menu for backup and restore.
 
 Question banks, notes, saved sets, and attempt histories stay in the selected database folder. Use `--choose-database` to switch folders and **Storage & diagnostics** to see the current database and log paths.
+Saved exam reviews are migrated locally to `reviews.sqlite3` and loaded on demand. The first migration keeps `library.json.pre-review-migration` as a rollback copy. Use the in-app backup export for a portable file with the full review history.
 
 ## Configure AI
 
@@ -66,7 +67,7 @@ AI keys are held in memory for the current session. AI tools send the supplied p
 fancy.ai uses Qt 6 and C++ for the backend, Qt Quick/QML and JavaScript for the interface and study logic, and CMake for builds. Linux is the tested platform. Install Qt **6.7 or newer**, including Qt Quick, Quick Controls, Quick Dialogs, Network, and the appropriate platform plugins. Install a C++ compiler, CMake **3.21 or newer**, and Ninja. On Arch Linux:
 
 ```sh
-sudo pacman -S --needed base-devel cmake ninja qt6-declarative qt6-imageformats qt6-wayland
+sudo pacman -S --needed base-devel cmake ninja sqlite qt6-declarative qt6-imageformats qt6-wayland
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
@@ -89,4 +90,4 @@ GitHub Actions builds, tests, and packages Arch Linux artifacts. Maintainers can
 
 Open an issue with reproduction steps or submit a focused pull request. Include test results and screenshots for UI changes. Use original synthetic examples in bug reports and tests, and keep API keys, study databases, exports, and third-party question banks out of commits.
 
-The original application source and demo content are licensed under [MIT](LICENSE). [JetBrains Mono](assets/fonts/JetBrainsMono-OFL.txt) and [Pixelify Sans](assets/fonts/PixelifySans-OFL.txt) retain their SIL Open Font Licenses. Qt and other runtime dependencies retain their own licenses.
+The original application source and demo content are licensed under [MIT](LICENSE). [Cascadia Mono](assets/fonts/CascadiaMono-OFL.txt) and [Pixelify Sans](assets/fonts/PixelifySans-OFL.txt) retain their SIL Open Font Licenses. Qt and other runtime dependencies retain their own licenses.

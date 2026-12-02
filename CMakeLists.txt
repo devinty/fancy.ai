@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(FancyAi VERSION 0.1.0 LANGUAGES CXX)
+project(FancyAi VERSION 0.2.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CTest)
 
 find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2 Network)
+find_package(SQLite3 REQUIRED)
 qt_standard_project_setup(REQUIRES 6.7)
 
 qt_add_executable(mockroom
@@ -26,6 +27,7 @@ set(fancy_qml_files
     qml/MainShell.qml
     qml/Theme.qml
     qml/screens/Analytics.qml
+    qml/screens/ComponentGallery.qml
     qml/screens/Dashboard.qml
     qml/screens/QuestionBank.qml
     qml/screens/Sets.qml
@@ -37,6 +39,18 @@ set(fancy_qml_files
     qml/expressive/ExpressiveIcon.qml
     qml/expressive/ExpressiveSurface.qml
     qml/expressive/ExpressiveText.qml
+    qml/expressive/Motion.qml
+    qml/expressive/Mui.qml
+    qml/expressive/AppShape.qml
+    qml/expressive/IconContext.qml
+    qml/expressive/AlignmentDebug.qml
+    qml/expressive/AlignmentGuide.qml
+    qml/expressive/MotionSpring.qml
+    qml/expressive/OverlayPlacement.qml
+    qml/expressive/OverlayMotion.qml
+    qml/expressive/MotionCue.qml
+    qml/expressive/MotionMetric.qml
+    qml/expressive/MotionReflow.qml
     qml/expressive/ExpressiveEmpty.qml
     qml/expressive/ExpressiveRing.qml
     qml/expressive/ExpressiveActions.qml
@@ -44,6 +58,10 @@ set(fancy_qml_files
     qml/expressive/ExpressiveStat.qml
     qml/expressive/ExpressivePicker.qml
     qml/expressive/ExpressiveCheck.qml
+    qml/expressive/ExpressiveChoiceIndicator.qml
+    qml/expressive/ExpressiveRadio.qml
+    qml/expressive/ExpressiveChip.qml
+    qml/expressive/ExpressiveSkeleton.qml
     qml/expressive/ExpressiveDialog.qml
     qml/expressive/ExpressiveEditor.qml
     qml/expressive/ExpressiveField.qml
@@ -54,7 +72,7 @@ set(fancy_qml_files
     qml/expressive/ExpressiveSwitch.qml
     qml/components/Appearance.qml
     qml/components/ClockTools.qml
-    qml/components/DockIcon.qml
+    qml/components/Icon.qml
     qml/components/FloatingPixelNav.qml
     qml/components/PixelHeader.qml
     qml/components/PixelPill.qml
@@ -67,6 +85,7 @@ set(fancy_qml_files
     qml/components/SurfaceSelect.qml
     qml/components/SurfaceTooltip.qml
     qml/logic/Exam.js
+    qml/logic/IconPaths.js
     qml/logic/Import.js
     qml/logic/Practice.js
     qml/logic/AnswerHistory.js
@@ -77,13 +96,13 @@ foreach(source IN LISTS fancy_qml_files)
     get_filename_component(module_file "${source}" NAME)
     set_source_files_properties("${source}" PROPERTIES QT_RESOURCE_ALIAS "${module_file}")
 endforeach()
-set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/expressive/Motion.qml qml/expressive/Mui.qml qml/expressive/AppShape.qml qml/expressive/AlignmentDebug.qml qml/expressive/IconContext.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 set(fancy_font_files
     assets/fonts/PixelifySans.ttf
     assets/fonts/PixelifySans-OFL.txt
-    assets/fonts/JetBrainsMono.ttf
-    assets/fonts/JetBrainsMono-OFL.txt
+    assets/fonts/CascadiaMono.ttf
+    assets/fonts/CascadiaMono-OFL.txt
 )
 foreach(source IN LISTS fancy_font_files)
     get_filename_component(font_file "${source}" NAME)
@@ -96,17 +115,21 @@ qt_add_qml_module(mockroom
     QML_FILES ${fancy_qml_files}
     RESOURCES ${fancy_font_files}
 )
-target_link_libraries(mockroom PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(mockroom PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network SQLite::SQLite3)
 
 install(TARGETS mockroom RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/fancy.ai.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES assets/icons/fancy.ai-logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps RENAME fancy.ai.png)
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fancy-ai)
+install(FILES LICENSE assets/fonts/CascadiaMono-OFL.txt assets/fonts/PixelifySans-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fancy-ai)
 
 if(BUILD_TESTING)
     add_test(NAME startup COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/smoke-test.sh" "$<TARGET_FILE:mockroom>")
+    add_test(NAME component_gallery COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/smoke-test.sh" "$<TARGET_FILE:mockroom>" --component-gallery)
     add_executable(study-logic-test tests/study-logic.cpp)
     target_link_libraries(study-logic-test PRIVATE Qt6::Qml)
     add_test(NAME study_logic COMMAND study-logic-test "${CMAKE_CURRENT_SOURCE_DIR}/qml/logic")
-    set_tests_properties(startup study_logic PROPERTIES TIMEOUT 20)
+    add_executable(review-storage-test tests/review-storage.cpp src/Backend.cpp src/Backend.h)
+    target_link_libraries(review-storage-test PRIVATE Qt6::Gui Qt6::Network SQLite::SQLite3)
+    add_test(NAME review_storage COMMAND review-storage-test)
+    set_tests_properties(startup component_gallery study_logic review_storage PROPERTIES TIMEOUT 20)
 endif()

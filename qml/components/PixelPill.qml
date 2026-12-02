@@ -7,6 +7,6 @@ ExpressiveButton {
     id: pill
     implicitHeight: Theme.fieldHeight
     labelSize: Theme.typeSize.caption
-    leftPadding: label ? (symbol >= 0 && showSymbol ? 12 : 11) : 9
-    rightPadding: label ? 11 : 9
+    leftPadding: label ? Mui.spacing(1.5) : Mui.spacing(1)
+    rightPadding: leftPadding
 }
