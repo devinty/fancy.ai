@@ -8,6 +8,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QDateTime>
+#include <sqlite3.h>
 
 int main(int argc, char **argv)
 {
@@ -80,5 +82,53 @@ int main(int argc, char **argv)
     if (!backend.saveLibrary(QString::fromUtf8(QJsonDocument(cleared).toJson()))
         || !backend.removeReviewRollback() || !backend.loadReview(reference).isEmpty() || rollback.exists())
         return 10;
+    const QJsonObject synthetic{{"uid", "synthetic"}, {"prompt", "What follows one?"}, {"topic", "Numbers"}};
+    cleared.insert("bank", QJsonArray{synthetic});
+    cleared.insert("history", QJsonArray{QJsonObject{{"sessionId", "completed"}}});
+    cleared.insert("lastMissed", QJsonArray{"synthetic", "synthetic"});
+    cleared.insert("flashcards", QJsonArray{QJsonObject{{"uid", "synthetic"}, {"front", "Synthetic card"}}});
+    const auto serialize = [](const QJsonObject &object) { return QString::fromUtf8(QJsonDocument(object).toJson()); };
+    if (!backend.saveLibrary(serialize(cleared)))
+        return 11;
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    const auto due = backend.dueStudyReview(now + 1000);
+    const QVariantMap rating{{"ease", 2.6}, {"interval", 1}, {"repetitions", 1}, {"due", now + 86400000}};
+    if (due.value("count").toInt() != 2 || due.value("key") != "card:synthetic"
+        || !backend.rateStudyReview(due, rating) || backend.rateStudyReview(due, rating)
+        || !backend.saveLibrary(serialize(cleared)))
+        return 12;
+    const auto remaining = backend.dueStudyReview(now + 1000);
+    if (remaining.value("count").toInt() != 1 || remaining.value("key") != "question:synthetic")
+        return 13;
+
+    auto changed = cleared;
+    auto edited = synthetic;
+    edited.insert("topic", "Arithmetic");
+    changed.insert("bank", QJsonArray{edited});
+    const QVariantMap change{{"uid", "synthetic"}, {"field", "topic"}, {"before", "Numbers"}, {"after", "Arithmetic"}};
+    const QVariantMap audit{{"operation", "topic"}, {"changes", QVariantList{change}}};
+    sqlite3 *raw = nullptr;
+    const auto sqlPath = directory.filePath("reviews.sqlite3").toUtf8();
+    if (sqlite3_open(sqlPath.constData(), &raw) != SQLITE_OK) {
+        sqlite3_close(raw);
+        return 14;
+    }
+    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+    const auto exec = [&](const char *sql) { return sqlite3_exec(raw, sql, nullptr, nullptr, nullptr) == SQLITE_OK; };
+    if (!exec("CREATE TRIGGER reject_audit BEFORE INSERT ON bulk_edit_log"
+              " BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;")
+        || backend.saveBulkLibrary(serialize(changed), audit)
+        || digest(backend.loadLibrary()).value("bank") != cleared.value("bank") || !backend.bulkEditLog(0).isEmpty())
+        return 15;
+    if (!exec("DROP TRIGGER reject_audit") || !backend.saveBulkLibrary(serialize(changed), audit)
+        || digest(backend.loadLibrary()).value("bank") != changed.value("bank")
+        || backend.bulkEditLog(0).size() != 1
+        || backend.bulkEditChanges(backend.bulkEditLog(0).first().toMap().value("id").toLongLong()) != QVariantList{change}
+        || QFile::exists(path))
+        return 16;
+    changed.insert("bank", QJsonArray{synthetic});
+    if (!backend.saveLibrary(serialize(changed)) || digest(backend.loadLibrary()).value("bank") != changed.value("bank")
+        || backend.bulkEditLog(0).size() != 1)
+        return 17;
     return 0;
 }

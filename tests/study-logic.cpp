@@ -1,6 +1,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QJSEngine>
+#include <QHash>
 #include <QRegularExpression>
 #include <cstdio>
 
@@ -24,20 +25,26 @@ QJSValue script(QJSEngine &engine, const QString &path, const QString &exports)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
         return 1;
     const QString root = QString::fromLocal8Bit(argv[1]);
     QJSEngine js;
-    js.globalObject().setProperty("QuestionImport", script(js, root + "/Import.js", "normalize, fillMissing"));
+    js.globalObject().setProperty("QuestionImport", script(js, root + "/Import.js", "normalize, fillMissing, tagList, tagKey, reuseTags, existingTagIndex, difficultyName"));
     js.globalObject().setProperty("Practice", script(js, root + "/Practice.js", "result, summarize, keyed, answerText"));
 
     js.globalObject().setProperty("AnswerHistory", script(js, root + "/AnswerHistory.js", "migrate"));
     js.globalObject().setProperty("SpacedReview", script(js, root + "/SpacedReview.js", "schedule"));
     js.globalObject().setProperty("SectionTiming", script(js, root + "/SectionTiming.js", "plan, start, advance, permits, validState"));
-    const auto result = js.evaluate(R"JS(
+    js.globalObject().setProperty("Import", js.globalObject().property("QuestionImport"));
+    js.globalObject().setProperty("BulkEdit", script(js, root + "/BulkEdit.js", "preview"));
+    const auto shared = R"JS(
         function assert(condition, message) {
             if (!condition) throw new Error(message);
         }
+        const choice = { type: "choice", section: "Sample", choices: ["A", "B", "C"], correct: [0, 2] };
+        const descriptive = { type: "descriptive", section: "Sample" };
+    )JS";
+    const auto spacedReview = R"JS(
         const now = new Date(2026, 0, 1, 12).getTime();
         const base = { ease: 2.5, repetitions: 0, interval: 0 };
         const expectedEase = { Again: 2.18, Hard: 2.36, Good: 2.5, Easy: 2.6 };
@@ -54,17 +61,8 @@ int main(int argc, char **argv)
         const lapse = SpacedReview.schedule({ease: 1.31, repetitions: 9, interval: 42}, "Again", now);
         assert(lapse.ease === 1.3 && lapse.interval === 0 && lapse.repetitions === 0, "Lapse or floor failed");
 
-        const choice = { type: "choice", section: "Sample", choices: ["A", "B", "C"], correct: [0, 2] };
-        const descriptive = { type: "descriptive", section: "Sample" };
-        const summary = Practice.summarize([choice, choice, choice, descriptive],
-            [[2, 0], [], [], ["Response"]], 40, "Demo", { correct: 2, wrong: 1, blank: 0 },
-            {}, [false, true, false, false]);
-        assert(summary.correct === 1 && summary.wrong === 1 && summary.blank === 1
-            && summary.pending === 1 && summary.gradable === 3 && summary.points === 1
-            && summary.seconds === 40, "Unexpected quiz summary");
-        assert(Practice.result(choice, [0]) === "wrong", "Partial selection earned credit");
-        assert(Practice.result(choice, [0, 2], undefined, true) === "correct", "Checking changed an existing result");
-
+    )JS";
+    const auto examRules = R"JS(
         const penalized = Object.assign({}, choice, {negativeMark: 0.5});
         const rules = {correct: 2, wrong: 1, blank: 0};
         const score = (question, answers, checked) =>
@@ -89,6 +87,34 @@ int main(int argc, char **argv)
         assert(SectionTiming.advance(partial.sections, SectionTiming.start(partial.sections), 70000).expires === 0,
             "Untimed section received a deadline");
         assert(SectionTiming.start(SectionTiming.plan([choice], null).sections) === null, "Legacy timer changed");
+
+    )JS";
+    const auto bulkEdit = R"JS(
+        const fixture = [
+            {uid: "a", topic: "Shapes", difficulty: "Easy", section: "Intro", tags: ["Red", "Blue"]},
+            {uid: "b", topic: "Colors", difficulty: "Medium", section: "Intro", tags: ["Blue"]},
+            {uid: "c", topic: "Colors", difficulty: "Hard", section: "Other", tags: ["Green"]}
+        ];
+        const edit = (operation, value) => BulkEdit.preview(fixture, ["a", "b"], operation, value);
+        assert(edit("topic", "Shapes").changes.length === 1, "Preview counted an unchanged question");
+        assert(edit("section", "Advanced").changes.length === 2 && !edit("section", "Advanced").updates.has("c"),
+            "Section edit did not respect selection");
+        assert(edit("difficulty", "hard").updates.get("a").difficulty === "Hard", "Difficulty was not normalized");
+        assert(edit("addTags", "red, green").updates.get("a").tags.join() === "Red,Blue,Green",
+            "Adding tags did not reuse existing names or remove duplicates");
+        assert(edit("removeTags", "blue").updates.get("b").tags.length === 0 && fixture[1].tags.length === 1,
+            "Removing tags mutated the source or failed to match canonically");
+
+    )JS";
+    const auto existing = R"JS(
+        const summary = Practice.summarize([choice, choice, choice, descriptive],
+            [[2, 0], [], [], ["Response"]], 40, "Demo", { correct: 2, wrong: 1, blank: 0 },
+            {}, [false, true, false, false]);
+        assert(summary.correct === 1 && summary.wrong === 1 && summary.blank === 1
+            && summary.pending === 1 && summary.gradable === 3 && summary.points === 1
+            && summary.seconds === 40, "Unexpected quiz summary");
+        assert(Practice.result(choice, [0]) === "wrong", "Partial selection earned credit");
+        assert(Practice.result(choice, [0, 2], undefined, true) === "correct", "Checking changed an existing result");
 
         const imported = QuestionImport.normalize(JSON.stringify({ questions: [{
             question: "Select the even numbers.",
@@ -117,7 +143,14 @@ int main(int argc, char **argv)
             item => item.uid, item => item.uid, () => 0,
             {a:{questions:[Object.assign({}, sample, {correct:[0]})], answers:[[]], answerChecks:[true]}});
         assert(archive.wrong.color?.attempts.length === 1, "Checked blank was dropped during history recovery");
-    )JS", "study-logic");
+    )JS";
+    const QString group = argc == 3 ? QString::fromLocal8Bit(argv[2]) : "existing";
+    const QHash<QString, const char *> groups{
+        {"existing", existing}, {"spaced_review", spacedReview}, {"exam_rules", examRules}, {"bulk_edit", bulkEdit}
+    };
+    if (!groups.contains(group))
+        return 1;
+    const auto result = js.evaluate(QString::fromUtf8(shared) + QString::fromUtf8(groups.value(group)), group);
     if (result.isError()) {
         std::fprintf(stderr, "%s\n%s\n", qPrintable(result.toString()), qPrintable(result.property("stack").toString()));
         return 1;

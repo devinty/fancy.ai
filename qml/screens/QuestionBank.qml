@@ -13,6 +13,35 @@ Item {
     required property bool preview
     required property bool aiAvailable
     required property var selectedFillFields
+    signal bulkEditRequested(var selected)
+    signal bulkLogRequested
+    property bool bulkSelecting: false
+    property var bulkIds: new Set()
+    property int bulkCount: 0
+
+    function setBulkSelection(ids) {
+        bulkIds = new Set(ids)
+        bulkCount = bulkIds.size
+    }
+
+    function selectAllMatches() {
+        setBulkSelection(Array.from(matches, index => resultSnapshot.questions[index].uid))
+    }
+
+    function toggleBulk(uid) {
+        const next = new Set(bulkIds)
+        if (next.has(uid))
+            next.delete(uid)
+        else
+            next.add(uid)
+        setBulkSelection(next)
+    }
+
+    onPreviewChanged: {
+        bulkSelecting = false
+        setBulkSelection([])
+    }
+
     signal configureFill
     signal fillEntireBank
 
@@ -470,6 +499,42 @@ Item {
                                 onClicked: screen.listOpen = !screen.listOpen
                             }
                         }
+                        Flow {
+                            Layout.fillWidth: true
+                            visible: !screen.preview
+                            spacing: 8
+                            Pill {
+                                text: screen.bulkSelecting ? "Done selecting" : "Select questions"
+                                filled: screen.bulkSelecting
+                                onClicked: {
+                                    screen.bulkSelecting = !screen.bulkSelecting
+                                    if (!screen.bulkSelecting)
+                                        screen.setBulkSelection([])
+                                }
+                            }
+                            Pill { text: "Bulk edit log"; onClicked: screen.bulkLogRequested() }
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            visible: screen.bulkSelecting
+                            spacing: 8
+                            Pill {
+                                text: "Select all matches"
+                                enabled: screen.matches.length > 0
+                                onClicked: screen.selectAllMatches()
+                            }
+                            Pill {
+                                text: "Clear"
+                                enabled: screen.bulkCount > 0
+                                onClicked: screen.setBulkSelection([])
+                            }
+                            Pill {
+                                text: "Edit (" + screen.bulkCount + ")"
+                                enabled: screen.bulkCount > 0
+                                filled: true
+                                onClicked: screen.bulkEditRequested(Array.from(screen.bulkIds))
+                            }
+                        }
                         ExpressiveEmpty {
                             Layout.fillWidth: true
                             visible: (!screen.narrow || screen.listOpen) && !screen.pageRows.length
@@ -506,6 +571,13 @@ Item {
                                     anchors.leftMargin: 11
                                     anchors.rightMargin: 5
                                     spacing: 5
+                                    ExpressiveCheck {
+                                        visible: screen.bulkSelecting
+                                        Layout.preferredWidth: 36
+                                        checked: screen.bulkIds.has(row.modelData.uid)
+                                        Accessible.name: "Select " + row.modelData.prompt
+                                        onToggled: screen.toggleBulk(row.modelData.uid)
+                                    }
                                     ItemDelegate {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
@@ -514,6 +586,10 @@ Item {
                                         Accessible.name: text
                                         Accessible.selected: row.selected
                                         onClicked: {
+                                            if (screen.bulkSelecting) {
+                                                screen.toggleBulk(row.modelData.uid)
+                                                return
+                                            }
                                             screen.selectedId = row.modelData.uid
                                             if (screen.narrow)
                                                 screen.listOpen = false

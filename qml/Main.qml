@@ -9,6 +9,7 @@ import "AnswerHistory.js" as AnswerHistory
 import "Exam.js" as Exam
 import "SpacedReview.js" as SpacedReview
 import "SectionTiming.js" as SectionTiming
+import "BulkEdit.js" as BulkEdit
 
 ApplicationWindow {
     id: app
@@ -286,14 +287,15 @@ ApplicationWindow {
         return false
     }
 
-    function saveDatabase(library, nextHistory) {
+    function saveDatabase(library, nextHistory, bulkAudit) {
         // Journal the archive alongside the attempt so a crash between writes can be recovered.
         const pending = nextHistory || (answerHistoryPending ? answerHistory : null)
         if (pending)
             library.pendingAnswerHistory = pending
         if (restoreCheckpointPending)
             library.pendingRestoredCheckpoint = restoredCheckpoint
-        if (!aiBackend.saveLibrary(JSON.stringify(library)))
+        const contents = JSON.stringify(library)
+        if (!(bulkAudit ? aiBackend.saveBulkLibrary(contents, bulkAudit) : aiBackend.saveLibrary(contents)))
             return false
         attemptReviews = aiBackend.savedReviewReferences()
         if (pending) {
@@ -873,6 +875,8 @@ ApplicationWindow {
                     if (QuestionImport.isMissingField(previous, field) && !QuestionImport.isMissingField(item, field))
                         patch[field] = item[field]
                 }
+                if (previous.negativeMark === undefined && item.negativeMark !== undefined)
+                    patch.negativeMark = item.negativeMark
                 if (!previous.tags?.length && item.tags?.length)
                     patch.tags = item.tags
                 const corrected = checkedCorrections?.has(identity) && item.correct.length
@@ -1991,6 +1995,8 @@ ApplicationWindow {
                         onConfigureFill: fillFieldSettings.open()
                         onUseLiveBank: preferences.dashboardDataMode = 0
                         onShowPreview: preferences.dashboardDataMode = 1
+                        onBulkEditRequested: selected => bulkEditor.edit(selected)
+                        onBulkLogRequested: bulkLog.openFirst()
                         onEdit: question => questionEditor.edit(question)
                         onNotes: question => noteEditor.edit(question)
                         onKey: question => {
@@ -2702,6 +2708,177 @@ ApplicationWindow {
     }
 
     Panel {
+        id: bulkEditor
+        width: Math.min(app.width - 36, 560)
+        title: "Bulk edit questions"
+        property var selected: []
+        readonly property var operations: ["topic", "addTags", "removeTags", "difficulty", "section"]
+        readonly property var operationLabels: ["Change topic", "Add tags", "Remove tags", "Change difficulty", "Change exam section"]
+        readonly property string operation: operations[bulkOperation.currentIndex] || ""
+        readonly property var preview: visible
+            ? BulkEdit.preview(app.bank, selected, operation,
+                operation === "difficulty" ? bulkDifficulty.currentText : bulkValue.text)
+            : null
+
+        function edit(ids) {
+            selected = ids
+            bulkOperation.currentIndex = 0
+            bulkValue.text = ""
+            bulkStatus.text = ""
+            open()
+        }
+
+        function apply() {
+            if (!preview?.changes.length)
+                return false
+            const nextBank = app.bank.map(question => preview.updates.get(question.uid) || question)
+            const library = Object.assign(app.librarySnapshot(), { bank: nextBank })
+            if (!app.saveDatabase(library, null, { operation, changes: preview.changes })) {
+                bulkStatus.text = "Could not save the bulk edit. No changes were applied."
+                return false
+            }
+            const count = preview.changes.length
+            app.bank = nextBank
+            app.notice = count === 1 ? qsTr("Updated 1 question.") : qsTr("Updated %1 questions.").arg(count)
+            close()
+            return true
+        }
+
+        body: ColumnLayout {
+            Copy { Layout.fillWidth: true; text: qsTr("%n selected", "", bulkEditor.selected.length) }
+            Select {
+                id: bulkOperation
+                Layout.fillWidth: true
+                Accessible.name: "Bulk edit operation"
+                model: bulkEditor.operationLabels
+                onActivated: bulkValue.text = ""
+            }
+            Field {
+                id: bulkValue
+                Layout.fillWidth: true
+                visible: bulkEditor.operation !== "difficulty"
+                placeholderText: bulkEditor.operation.endsWith("Tags") ? "Comma-separated tags" : "New value"
+                Accessible.name: placeholderText
+            }
+            Select {
+                id: bulkDifficulty
+                Layout.fillWidth: true
+                visible: bulkEditor.operation === "difficulty"
+                model: QuestionImport.difficultyLevels
+                Accessible.name: "New difficulty"
+            }
+            Copy {
+                Layout.fillWidth: true
+                readonly property int changeCount: bulkEditor.preview?.changes.length || 0
+                text: changeCount === 1 ? qsTr("1 question will change") : qsTr("%1 questions will change").arg(changeCount)
+            }
+            Copy { id: bulkStatus; Layout.fillWidth: true; visible: text.length > 0 }
+        }
+
+        footer: ExpressiveActions {
+            Action { text: "Cancel"; onClicked: bulkEditor.close() }
+            Action {
+                text: "Apply changes"
+                primary: true
+                enabled: (bulkEditor.preview?.changes.length || 0) > 0
+                onClicked: bulkEditor.apply()
+            }
+        }
+    }
+
+    Panel {
+        id: bulkLog
+        title: "Bulk edit log"
+        width: Math.min(app.width - 36, 620)
+        property var rows: []
+        property var cursors: []
+        property bool hasOlder: false
+        property var changes: []
+
+        function page(cursor) {
+            const result = aiBackend.bulkEditLog(cursor)
+            hasOlder = result.length > 50
+            rows = result.slice(0, 50)
+        }
+
+        function openFirst() {
+            cursors = [0]
+            page(0)
+            open()
+        }
+
+        body: ColumnLayout {
+            Copy { Layout.fillWidth: true; visible: !bulkLog.rows.length; text: "No bulk changes recorded." }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(360, count * 54)
+                clip: true
+                reuseItems: true
+                model: bulkLog.rows
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ExpressiveButton {
+                    required property var modelData
+                    width: ListView.view.width
+                    text: new Date(modelData.timestamp).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                        + " · " + (bulkEditor.operationLabels[bulkEditor.operations.indexOf(modelData.operation)] || modelData.operation)
+                        + " · " + (modelData.count === 1 ? qsTr("1 question") : qsTr("%1 questions").arg(modelData.count))
+                    onClicked: {
+                        bulkLog.changes = aiBackend.bulkEditChanges(modelData.id)
+                        bulkLogDetails.open()
+                    }
+                }
+            }
+        }
+
+        footer: ExpressiveActions {
+            Action {
+                text: "Newer"
+                enabled: bulkLog.cursors.length > 1
+                onClicked: {
+                    bulkLog.cursors = bulkLog.cursors.slice(0, -1)
+                    bulkLog.page(bulkLog.cursors[bulkLog.cursors.length - 1])
+                }
+            }
+            Action {
+                text: "Older"
+                enabled: bulkLog.hasOlder
+                onClicked: {
+                    const cursor = bulkLog.rows[bulkLog.rows.length - 1].id
+                    bulkLog.cursors = bulkLog.cursors.concat(cursor)
+                    bulkLog.page(cursor)
+                }
+            }
+            Action { text: "Close"; onClicked: bulkLog.close() }
+        }
+    }
+
+    Panel {
+        id: bulkLogDetails
+        title: "Changes in this bulk edit"
+        width: Math.min(app.width - 36, 650)
+        onClosed: bulkLog.changes = []
+        body: ListView {
+            height: implicitHeight
+            implicitHeight: Math.min(380, count * 76)
+            clip: true
+            reuseItems: true
+            model: bulkLog.changes
+            ScrollBar.vertical: ScrollBar {}
+            delegate: ColumnLayout {
+                required property var modelData
+                width: ListView.view.width - 12
+                Copy { Layout.fillWidth: true; text: modelData.uid + " · " + modelData.field }
+                Copy {
+                    Layout.fillWidth: true
+                    text: JSON.stringify(modelData.before) + " → " + JSON.stringify(modelData.after)
+                }
+                Item { Layout.preferredHeight: 8 }
+            }
+        }
+        footer: ExpressiveActions { Action { text: "Close"; onClicked: bulkLogDetails.close() } }
+    }
+
+    Panel {
         id: questionEditor
         property var original: null
         width: Math.min(app.width - 36, 670)
@@ -3016,6 +3193,8 @@ ApplicationWindow {
     Panel {
         id: setEditor
         property int setIndex: -1
+        property var sectionNames: []
+        property var originalLimits: {}
         width: Math.min(app.width - 36, 460)
         title: "Edit set and marking"
 
@@ -3028,7 +3207,9 @@ ApplicationWindow {
             pointsCorrect.text = String(rules.correct)
             pointsWrong.text = String(rules.wrong)
             pointsBlank.text = String(rules.blank)
-            sectionLimitsEditor.text = JSON.stringify(set.sectionLimits || {})
+            originalLimits = set.sectionLimits || {}
+            sectionNames = Array.from(new Set(app.questionsForIds(set.ids).map(question => question.section || "")
+                .concat(Object.keys(originalLimits))))
             sectionLimitsError.text = ""
             open()
         }
@@ -3052,8 +3233,26 @@ ApplicationWindow {
             Field { id: pointsWrong; Layout.fillWidth: true; validator: DoubleValidator { bottom: 0; top: 1000; locale: "C" } }
             Copy { text: "Points awarded for an unanswered question" }
             Field { id: pointsBlank; Layout.fillWidth: true; validator: DoubleValidator { bottom: -1000; top: 1000; locale: "C" } }
-            Copy { Layout.fillWidth: true; text: 'Optional section minutes as JSON, for example {"Section A": 10}.' }
-            Field { id: sectionLimitsEditor; Layout.fillWidth: true; Accessible.name: "Section time limits in minutes" }
+            Copy { Layout.fillWidth: true; visible: setEditor.sectionNames.length > 0; text: "Section time limits in minutes (optional)" }
+            Repeater {
+                id: sectionLimitFields
+                model: setEditor.sectionNames
+                RowLayout {
+                    required property string modelData
+                    property alias input: sectionLimitInput
+                    Layout.fillWidth: true
+                    Copy { Layout.fillWidth: true; text: modelData || "Uncategorized" }
+                    Field {
+                        id: sectionLimitInput
+                        text: Object.prototype.hasOwnProperty.call(setEditor.originalLimits, modelData)
+                            ? String(setEditor.originalLimits[modelData]) : ""
+                        Layout.preferredWidth: 120
+                        placeholderText: "No limit"
+                        Accessible.name: (modelData || "Uncategorized") + " time limit in minutes"
+                        validator: DoubleValidator { bottom: 0; top: 1440; decimals: 3; locale: "C"; notation: DoubleValidator.StandardNotation }
+                    }
+                }
+            }
             Copy { id: sectionLimitsError; Layout.fillWidth: true; visible: text.length > 0 }
 
         }
@@ -3066,12 +3265,20 @@ ApplicationWindow {
                 enabled: editSetName.text.trim().length > 0 && editSetMinutes.minutes > 0 && pointsCorrect.acceptableInput
                          && pointsWrong.acceptableInput && pointsBlank.acceptableInput
             onClicked: {
-                let limits
-                try { limits = JSON.parse(sectionLimitsEditor.text.trim() || "{}") } catch (error) {}
-                if (!limits || !SectionTiming.validLimits(limits)) {
-                    sectionLimitsError.text = "Enter section names and limits greater than zero, up to 1440 minutes."
-                    return
+                const entries = []
+                for (let index = 0; index < sectionLimitFields.count; ++index) {
+                    const row = sectionLimitFields.itemAt(index)
+                    if (!row.input.text.trim())
+                        continue
+                    const minutes = Number(row.input.text)
+                    if (!row.input.acceptableInput || minutes <= 0) {
+                        sectionLimitsError.text = "Enter section limits greater than zero, up to 1440 minutes."
+                        row.input.forceActiveFocus()
+                        return
+                    }
+                    entries.push([row.modelData, minutes])
                 }
+                const limits = Object.fromEntries(entries)
                 const updated = app.savedSets.slice()
                 updated[setEditor.setIndex] = Object.assign({}, updated[setEditor.setIndex], {
                     name: editSetName.text.trim(), minutes: editSetMinutes.minutes,
@@ -3301,7 +3508,7 @@ ApplicationWindow {
         property bool revealed: false
         readonly property var displayedCard: card?.front !== undefined ? app.displayedFlashcard(card)
             : card ? { front: card.prompt, back: app.flashcardBack(card) } : null
-        width: Math.min(app.width - 36, 580)
+        width: Math.min(app.width - 36, 620)
         title: "Spaced review"
 
         function showNext() {

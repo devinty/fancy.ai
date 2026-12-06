@@ -83,6 +83,9 @@ public:
     Q_INVOKABLE QString loadReview(const QString &reference) const;
     Q_INVOKABLE QString expandReviews(const QString &library) const;
     Q_INVOKABLE QVariantMap savedReviewReferences() const { return m_savedReviewReferences; }
+    Q_INVOKABLE bool saveBulkLibrary(const QString &contents, const QVariantMap &audit);
+    Q_INVOKABLE QVariantList bulkEditLog(qint64 beforeId) const;
+    Q_INVOKABLE QVariantList bulkEditChanges(qint64 id) const;
     Q_INVOKABLE bool saveLibrary(const QString &contents);
     Q_INVOKABLE bool restoreLibrary(const QString &contents);
     Q_INVOKABLE QString loadAnswerHistory();
@@ -122,9 +125,10 @@ private:
     QString m_clockBootId;
     QElapsedTimer elapsedClock;
     std::unique_ptr<QLockFile> m_databaseLock;
+    bool m_sqlLibrary = false;
     bool m_libraryReadOnly = false;
     QVariantMap m_savedReviewReferences;
-    bool writeLibrary(const QString &contents, bool preserveLegacy = false);
+    bool writeLibrary(const QString &contents, bool preserveLegacy = false, const QByteArray &bulkAudit = {});
     void updateSetsClocks();
     QTimer setsClock;
     double m_setsExamDeadline = 0;

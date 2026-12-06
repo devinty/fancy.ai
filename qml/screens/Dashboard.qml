@@ -317,14 +317,19 @@ Item {
                     anchors.margins: 12
                     spacing: 16
                     ColumnLayout {
-                        Layout.fillWidth: true
                         spacing: 4
                         Body { text: "Due today"; font.bold: true }
-                        Body { text: qsTr("%n review item(s)", "", dashboard.controller.dueStudyCount) }
+                        Body {
+                            text: dashboard.controller.dueStudyCount === 1 ? qsTr("1 review item")
+                                : qsTr("%1 review items").arg(dashboard.controller.dueStudyCount)
+                        }
                     }
-                    QuickActionTile {
+                    Item { Layout.fillWidth: true }
+                    PillButton {
                         text: "Start review"
+                        Layout.fillWidth: false
                         symbol: 26
+                        filled: true
                         enabled: dashboard.controller.dueStudyCount > 0
                         onClicked: dashboard.startReview()
                     }

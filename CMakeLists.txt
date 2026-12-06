@@ -90,6 +90,7 @@ set(fancy_qml_files
     qml/logic/Practice.js
     qml/logic/SpacedReview.js
     qml/logic/SectionTiming.js
+    qml/logic/BulkEdit.js
     qml/logic/AnswerHistory.js
 )
 
@@ -130,10 +131,13 @@ if(BUILD_TESTING)
     add_executable(study-logic-test tests/study-logic.cpp)
     target_link_libraries(study-logic-test PRIVATE Qt6::Qml)
     add_test(NAME study_logic COMMAND study-logic-test "${CMAKE_CURRENT_SOURCE_DIR}/qml/logic")
+    foreach(group IN ITEMS spaced_review exam_rules bulk_edit)
+        add_test(NAME ${group} COMMAND study-logic-test "${CMAKE_CURRENT_SOURCE_DIR}/qml/logic" ${group})
+    endforeach()
     add_executable(review-storage-test tests/review-storage.cpp src/Backend.cpp src/Backend.h)
     target_link_libraries(review-storage-test PRIVATE Qt6::Gui Qt6::Network Qt6::Qml SQLite::SQLite3)
     qt_add_resources(review-storage-test import_test_assets PREFIX "/qt/qml/FancyAi"
         BASE "qml/logic" FILES "qml/logic/Import.js")
     add_test(NAME review_storage COMMAND review-storage-test)
-    set_tests_properties(startup component_gallery study_logic review_storage PROPERTIES TIMEOUT 20)
+    set_tests_properties(startup component_gallery study_logic review_storage spaced_review exam_rules bulk_edit PROPERTIES TIMEOUT 20)
 endif()

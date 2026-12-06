@@ -900,6 +900,7 @@ Item {
         property var excluded: ({})
         property double seed: Math.floor(Math.random() * 2147483647)
         property var marking: screen.controller.defaultMarking
+        property var sectionLimits: null
         property bool untimed: false
         readonly property string difficulty: difficultySelect.choice.toLowerCase()
         property var loadedFilters: ({})
@@ -988,6 +989,7 @@ Item {
             orderSelect.currentIndex = 0
             allQuestions.checked = false
             marking = screen.controller.defaultMarking
+            sectionLimits = null
             untimed = false
             seed = Math.floor(Math.random() * 2147483647)
         }
@@ -1020,6 +1022,7 @@ Item {
             shuffleChoice.checked = orderSelect.currentIndex === 0 && !!loadedFilters.shuffle
             allQuestions.checked = loadedFilters.all ?? true
             marking = set.marking || screen.controller.defaultMarking
+            sectionLimits = set.sectionLimits || null
             untimed = !!set.untimed
             examSelect.restore(loadedFilters.exam)
             sectionSelect.restore(loadedFilters.sections ?? loadedFilters.section)
@@ -1035,7 +1038,7 @@ Item {
             return { setId: editingId || screen.controller.newSetId(),
                 name: setName,
                 ids: picks.map(item => item.uid), minutes: screen.minutes || 15,
-                mixedChoice: typeSelect.currentIndex === 1, marking, untimed,
+                mixedChoice: typeSelect.currentIndex === 1, marking, untimed, sectionLimits: sectionLimits || undefined,
                 filters: { source: poolSelect.currentIndex === 3 && loadedFilters.source ? loadedFilters.source : poolSelect.currentText,
                            exam: examSelect.choice, keywords: keywordField.text.trim(),
                            sections: sectionSelect.choices, topics: topicSelect.choices, difficulty,
