@@ -829,6 +829,11 @@ ApplicationWindow {
         return !!record && (record.masteryRevision || 0) === masteryRevision(question)
     }
 
+    function hasRecordedAnswer(question) {
+        const id = answerId(question)
+        return !!(answerHistory.correct[id] || answerHistory.wrong[id])
+    }
+
     function keepForPractice(question) {
         return !excludedFromTest(question, preferences.skipPreviouslyWrong)
     }

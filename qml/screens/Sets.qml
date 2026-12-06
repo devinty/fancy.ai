@@ -902,6 +902,7 @@ Item {
         property var marking: screen.controller.defaultMarking
         property var sectionLimits: null
         property bool untimed: false
+        property bool skipUnanswered: false
         readonly property string difficulty: difficultySelect.choice.toLowerCase()
         property var loadedFilters: ({})
         property bool preserveLoadedOrder: false
@@ -930,6 +931,7 @@ Item {
                 || (choice === 2 ? item.correct.length === 1 : item.correct.length > 1)))
             const tag = tagSelect.choice.toLowerCase()
             return Practice.eligible(item) && match && !excluded[item.uid]
+                && (!skipUnanswered || screen.controller.hasRecordedAnswer(item))
                 && (editingId || poolSelect.currentIndex === 3 || screen.controller.keepForPractice(item))
                 && (!topicSelect.choices.length || topicSelect.choices.includes(item.topic))
                 && (!difficulty || (item.difficulty || "").toLowerCase() === difficulty)
@@ -959,7 +961,7 @@ Item {
             nameField.text, poolSelect.currentIndex, templateIndex, keywordField.text, examSelect.selected,
             sectionSelect.selected, topicSelect.selected, tagSelect.selected, difficulty, typeSelect.currentIndex,
             orderSelect.currentIndex, countField.value, allQuestions.checked, minutesField.text, untimed, shuffleChoice.checked,
-            excluded, seed
+            excluded, skipUnanswered, seed
         ])
         readonly property var summary: screen.core.setsDraftSummary(pool.length, picks)
 
@@ -971,6 +973,7 @@ Item {
             tagSelect.clearFilter()
             difficultySelect.clearFilter()
             excluded = {}
+            skipUnanswered = false
         }
 
         function reset() {
@@ -1012,6 +1015,7 @@ Item {
             editingId = copy ? "" : set.setId
             sourceIds = set.ids.slice()
             loadedFilters = set.filters || {}
+            skipUnanswered = loadedFilters.skipUnanswered === true
             poolSelect.currentIndex = 3
             nameField.text = set.name + (copy ? " copy" : "")
             countField.value = Math.max(1, Math.min(set.ids.length, loadedFilters.count || set.ids.length))
@@ -1042,7 +1046,7 @@ Item {
                 filters: { source: poolSelect.currentIndex === 3 && loadedFilters.source ? loadedFilters.source : poolSelect.currentText,
                            exam: examSelect.choice, keywords: keywordField.text.trim(),
                            sections: sectionSelect.choices, topics: topicSelect.choices, difficulty,
-                           tag: tagSelect.choice, type: typeSelect.currentIndex,
+                           tag: tagSelect.choice, type: typeSelect.currentIndex, skipUnanswered,
                            count: countField.value, all: allQuestions.checked, shuffle, template: templateIndex,
                            order: Practice.questionOrderKeys[orderSelect.currentIndex] || "default" } }
         }
@@ -1079,6 +1083,8 @@ Item {
             filters.push({label: "Skip", value: "Mastered", remove: () => screen.skipChanged(false)})
         if (screen.skipPreviouslyWrong)
             filters.push({label: "Skip", value: "Previously wrong", remove: () => screen.skipWrongChanged(false)})
+        if (builder.skipUnanswered)
+            filters.push({label: "Skip", value: "Unanswered", remove: () => { builder.skipUnanswered = false }})
         if (Object.keys(builder.excluded).length)
             filters.push({label: "Excluded in preview", value: String(Object.keys(builder.excluded).length),
                           remove: () => screen.clearExclusions()})
@@ -1505,6 +1511,7 @@ Item {
                                 spacing: 14
                                 ToggleRow { text: "Skip mastered globally"; checked: screen.skipMastered; onToggled: screen.skipChanged(checked) }
                                 ToggleRow { text: "Skip previously wrong questions"; checked: screen.skipPreviouslyWrong; onToggled: screen.skipWrongChanged(checked) }
+                                ToggleRow { text: "Skip unanswered questions"; checked: builder.skipUnanswered; onToggled: builder.skipUnanswered = checked }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
