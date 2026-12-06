@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QEventLoop>
+#include <QTimer>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -51,5 +53,32 @@ int main(int argc, char **argv)
     expanded.insert("savedSets", QJsonArray{});
     if (!backend.saveLibrary(QString::fromUtf8(QJsonDocument(expanded).toJson())) || !backend.loadDashboardSnapshot().isEmpty())
         return 7;
+    QFile questions(directory.filePath("fixture.json"));
+    if (!questions.open(QIODevice::WriteOnly)
+        || questions.write(R"({"prompt":"Synthetic import","choices":["Yes","No"],"correct":[0]})") < 0)
+        return 8;
+    questions.close();
+    QEventLoop readLoop;
+    bool imported = false;
+    QObject::connect(&backend, &Backend::questionFileRead, &readLoop,
+                     [&](int revision, const QString &, const QVariantMap &result, const QString &error) {
+        const auto rows = result.value("questions").toList();
+        imported = revision == 1 && error.isEmpty() && rows.size() == 1
+            && rows.first().toMap().value("prompt").toString() == "Synthetic import";
+        readLoop.quit();
+    });
+    QTimer::singleShot(3000, &readLoop, &QEventLoop::quit);
+    backend.readQuestionFile(QUrl::fromLocalFile(questions.fileName()), 1);
+    readLoop.exec();
+    if (!imported)
+        return 9;
+
+    auto cleared = digest(backend.loadLibrary());
+    cleared.remove("lastReview");
+    cleared.remove("lastResult");
+    cleared.insert("attemptReviews", QJsonObject{});
+    if (!backend.saveLibrary(QString::fromUtf8(QJsonDocument(cleared).toJson()))
+        || !backend.removeReviewRollback() || !backend.loadReview(reference).isEmpty() || rollback.exists())
+        return 10;
     return 0;
 }

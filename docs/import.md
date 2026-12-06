@@ -1,5 +1,7 @@
 # JSON import reference
 
+Question files can be up to 32 MiB. Use separate files for larger banks. Backup and answer-history reads allow up to 256 MiB.
+
 Import accepts one question object, an array of questions, a nested bank such as `{"questions":[...]}`, or JSON Lines with one object per line. The parser walks nested arrays and objects, so collection keys such as `questions`, `sections`, and `bank` can be used to organize a file. Parent `exam`, `section`, and `scenario` values carry down to questions unless a child supplies its own value. Other metadata belongs on individual questions.
 
 Field names are case-insensitive and punctuation-insensitive. For example, `questionId`, `question_id`, and `Question ID` are equivalent. Unknown question fields are ignored. Fields described as text accept strings, numbers, booleans, or an object wrapping the value in `text`, `value`, `label`, `title`, `answer`, `content`, or `html`. Use a nonempty `prompt` for each question.

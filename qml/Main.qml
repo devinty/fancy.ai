@@ -608,11 +608,24 @@ ApplicationWindow {
         return true
     }
 
+    function validMarking(marking) {
+        return marking === undefined || marking === null || (typeof marking === "object"
+            && ["correct", "wrong", "blank"].every(key => Number.isFinite(marking[key])))
+    }
+
+    function validResponse(question, answer) {
+        return Array.isArray(answer) && (question.choices.length
+            ? answer.every(value => Number.isInteger(value) && value >= 0 && value < question.choices.length)
+                && new Set(answer).size === answer.length
+            : answer.length <= 1 && answer.every(value => typeof value === "string"))
+    }
+
     function validStoredQuestion(item) {
         return item && typeof item.uid === "string" && typeof item.prompt === "string"
             && Array.isArray(item.choices) && item.choices.every(choice => typeof choice === "string")
             && Array.isArray(item.correct) && item.correct.every(answer =>
-                typeof answer === "string" || Number.isInteger(answer))
+                item.choices.length ? Number.isInteger(answer) && answer >= 0 && answer < item.choices.length
+                    : typeof answer === "string" || (item.type === "numerical" && Number.isFinite(answer)))
             && (item.tags === undefined || (Array.isArray(item.tags) && item.tags.every(tag => typeof tag === "string")))
             && (item.scenario === undefined || typeof item.scenario === "string")
             && (item.sourceId === undefined || typeof item.sourceId === "string")
@@ -624,8 +637,9 @@ ApplicationWindow {
         const items = review.questions
         const length = Array.isArray(items) ? items.length : Array.isArray(review.ids) && !checkpoint ? review.ids.length : 0
         return length > 0 && (!items || items.every(validStoredQuestion))
-            && Array.isArray(review.answers) && review.answers.length === length && review.answers.every(answer =>
-                Array.isArray(answer) && answer.every(value => typeof value === "string" || Number.isInteger(value)))
+            && Array.isArray(review.answers) && review.answers.length === length && review.answers.every((answer, index) =>
+                items ? validResponse(items[index], answer)
+                      : Array.isArray(answer) && answer.every(value => typeof value === "string" || Number.isInteger(value)))
             && Array.isArray(review.flags) && review.flags.length === length && review.flags.every(flag => typeof flag === "boolean")
             && (review.answerChecks === undefined || (Array.isArray(review.answerChecks)
                 && (review.answerChecks.length === 0 || review.answerChecks.length === length)
@@ -635,6 +649,7 @@ ApplicationWindow {
             && (review.grades === undefined || (review.grades && typeof review.grades === "object"
                 && !Array.isArray(review.grades) && Object.keys(review.grades).every(index =>
                     /^\d+$/.test(index) && Number(index) < length && ["correct", "wrong"].includes(review.grades[index]))))
+            && validMarking(review.marking)
             && typeof review.untimed === "boolean"
             && Number.isFinite(review.duration) && review.duration >= 0
             && (!checkpoint || (typeof review.sessionId === "string" && review.sessionId.length > 0
@@ -652,11 +667,11 @@ ApplicationWindow {
             if (![1, 2].includes(data?.version) || !Array.isArray(data.bank) || !data.bank.every(validStoredQuestion)
                     || !Array.isArray(data.savedSets) || !data.savedSets.every(set => set && typeof set.name === "string"
                         && Array.isArray(set.ids) && set.ids.every(uid => typeof uid === "string")
-                        && Number.isFinite(set.minutes) && set.minutes > 0)
+                        && Number.isFinite(set.minutes) && set.minutes > 0 && validMarking(set.marking))
                     || !Array.isArray(data.history) || !data.history.every(item => item && typeof item === "object"
                         && (item.wrongIds === undefined || Array.isArray(item.wrongIds)))
                     || (data.lastWrong !== undefined && (!Array.isArray(data.lastWrong)
-                        || !data.lastWrong.every(item => validStoredQuestion(item) && (item.selected == null || Array.isArray(item.selected)))))
+                        || !data.lastWrong.every(item => validStoredQuestion(item) && (item.selected == null || validResponse(item, item.selected)))))
                     || (data.lastMissed !== undefined && (!Array.isArray(data.lastMissed)
                         || !data.lastMissed.every(uid => typeof uid === "string")))
                     || (data.importHistory !== undefined && (!Array.isArray(data.importHistory)
@@ -853,6 +868,10 @@ ApplicationWindow {
     }
 
     function resetData(operation) {
+        if (analyticsWriting) {
+            notice = "Wait for the export to finish before resetting data."
+            return
+        }
         if (!finishRestoringCheckpoint())
             return
         if (operation === "bankOnly") {
@@ -895,6 +914,7 @@ ApplicationWindow {
         showHint = false
         checkpointSoon.stop()
         const clearedAttempt = aiBackend.saveAttempt("")
+        const removedRollback = aiBackend.removeReviewRollback()
         pendingAttempt = null
         finished = false
         current = 0
@@ -935,6 +955,7 @@ ApplicationWindow {
         }
         mode = 0
         notice = !clearedAttempt ? "Library reset, but the saved attempt could not be removed."
+                 : !removedRollback ? "Library reset, but the old migration backup could not be removed."
                  : operation === "empty" ? "All questions, sets, and progress cleared."
                  : resetBank ? "Sample bank restored. Sets and progress cleared." : "Practice progress cleared."
     }
@@ -954,13 +975,13 @@ ApplicationWindow {
         return uid
     }
 
-    function stageImport(source, skipAuto) {
+    function stageImport(source, skipAuto, normalized) {
         if (/fancy\.ai-answer-history|"wrongAttempts"|"unavailableWrongAnswers"|"selectedAnswerText"|"correct"\s*:\s*\{/.test(source)
                 && stageAnswerHistory(source, false)) {
             imported = null
             return
         }
-        imported = QuestionImport.normalize(source)
+        imported = normalized ?? QuestionImport.normalize(source)
         importStatus.text = imported.error || (imported.questions.length + " ready"
                             + " · " + imported.questions.filter(item => item.correct.length > 1).length + " multi-select"
                             + (imported.unkeyed ? " · " + imported.unkeyed + " without answer keys" : "")
@@ -1279,16 +1300,23 @@ ApplicationWindow {
             notice = verdict === "correct" ? "Response marked correct." : "Response marked incorrect."
     }
 
-    function historyAttemptsWithFlags(question, attempts) {
+    function historyAttemptsWithFlags(question, attempts, reviewCache = new Map()) {
         return attempts.map(entry => {
             if (typeof entry.flagged === "boolean" || !entry.sessionId)
                 return entry
-            const review = storedReview(entry.sessionId)
-            if (!review?.flags)
+            if (!reviewCache.has(entry.sessionId)) {
+                const review = storedReview(entry.sessionId)
+                reviewCache.set(entry.sessionId, review?.flags ? {
+                    flags: review.flags,
+                    items: reviewQuestions(review).map(item => item ? {uid: item.uid, identity: answerId(item)} : null)
+                } : null)
+            }
+            const review = reviewCache.get(entry.sessionId)
+            if (!review)
                 return entry
-            const items = reviewQuestions(review)
+            const items = review.items
             const identity = answerId(question)
-            const matches = item => item && (item.uid === question.uid || answerId(item) === identity)
+            const matches = item => item && (item.uid === question.uid || item.identity === identity)
             let index = entry.questionIndex
             if (!Number.isInteger(index) || !matches(items[index])) {
                 const indices = items.map((item, position) => matches(item) ? position : -1).filter(position => position >= 0)
@@ -1301,12 +1329,13 @@ ApplicationWindow {
 
     function answerHistoryExport(scope) {
         const portable = AnswerHistory.empty()
+        const reviewCache = new Map()
         const questionsById = new Map()
         for (const verdict of ["correct", "wrong"]) {
             if (scope !== "both" && scope !== verdict)
                 continue
             for (const [id, record] of Object.entries(answerHistory[verdict])) {
-                const exported = Object.assign({}, record, { attempts: historyAttemptsWithFlags(record.question, record.attempts) })
+                const exported = Object.assign({}, record, { attempts: historyAttemptsWithFlags(record.question, record.attempts, reviewCache) })
                 if (verdict === "correct")
                     exported.mastered = isMastered(record.question)
                 portable[verdict][id] = exported
@@ -1446,10 +1475,11 @@ ApplicationWindow {
 
     function wrongAnswerExport(allAttempts) {
         const list = allAttempts ? allWrong : displayedWrong
+        const reviewCache = new Map()
         const exported = { questions: list.map(question => Object.assign({}, question, {
             selectedAnswerText: question.selected ? Practice.answerText(question, question.selected) : null,
             correctAnswerText: Practice.answerText(question, question.correct),
-            wrongAttempts: allAttempts ? historyAttemptsWithFlags(question, question.wrongAttempts || []) : undefined
+            wrongAttempts: allAttempts ? historyAttemptsWithFlags(question, question.wrongAttempts || [], reviewCache) : undefined
         })) }
         if (!allAttempts)
             exported.attempt = displayedResult
@@ -1578,7 +1608,7 @@ ApplicationWindow {
 
     function retake(items, title, minutes, practice, rules, retry) {
         const byUid = new Map(bank.map(question => [question.uid, question]))
-        const available = items.map(question => byUid.get(question.uid) || (retry ? question : null))
+        const available = items.map(question => retry ? question : byUid.get(question.uid))
                                .filter(question => question && Practice.eligible(question))
         begin(available, title, minutes, practice, rules, false, retry)
     }
@@ -1678,9 +1708,10 @@ ApplicationWindow {
             setWorkspace.confirmClose(() => app.close())
             return
         }
-        checkpoint()
-        if (answerHistoryPending)
-            persist()
+        if (!checkpoint() || ((answerHistoryPending || completionSavePending) && !persist())) {
+            close.accepted = false
+            return
+        }
         rememberDashboard()
     }
 
@@ -1985,7 +2016,12 @@ ApplicationWindow {
                             case "mistakes": mistakeReport.open(); break
                             case "review": app.reviewLast(); break
                             case "retry": {
-                                app.begin(app.lastWrong.filter(Practice.eligible), "Missed questions", 15, false, null, false, true)
+                                const review = app.storedReview(app.lastResult?.sessionId || "")
+                                const ids = new Set(app.lastMissed)
+                                const items = review ? app.reviewQuestions(review).filter(item => item && ids.has(item.uid))
+                                    : app.lastWrong.concat(app.bank.filter(item => ids.has(item.uid)
+                                        && !app.lastWrong.some(wrong => wrong.uid === item.uid)))
+                                app.retake(items, "Missed questions", 15, false, null, true)
                                 break
                             }
                             case "answer-history": answerHistoryMenu.open(); break
@@ -2224,13 +2260,30 @@ ApplicationWindow {
         id: filePicker
         title: "Open question bank"
         nameFilters: ["Question files (*.json *.jsonl *.ndjson *.txt *.csv *.md)", "All files (*)"]
+        property int revision: 0
+        property string pendingName: ""
         onAccepted: {
-            const source = aiBackend.readFile(selectedFile)
-            if (source.length) {
+            pendingName = selectedFile.toString().split("/").pop()
+            sourceText.clear()
+            importDialog.fileSource = ""
+            importDialog.fileName = ""
+            app.imported = null
+            importStatus.text = "Reading question file…"
+            aiBackend.readQuestionFile(selectedFile, ++revision)
+        }
+        Connections {
+            target: aiBackend
+            function onQuestionFileRead(request, source, normalized, error) {
+                if (request !== filePicker.revision || !importDialog.visible)
+                    return
+                if (error) {
+                    importStatus.text = error
+                    return
+                }
                 sourceText.text = ""
                 importDialog.fileSource = source
-                importDialog.fileName = selectedFile.toString().split("/").pop()
-                app.stageImport(source)
+                importDialog.fileName = filePicker.pendingName
+                app.stageImport(source, false, normalized)
             }
         }
     }
@@ -3865,7 +3918,11 @@ ApplicationWindow {
         readonly property var localEndpoints: ["http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1", "http://127.0.0.1:8080/v1"]
         property bool localProbed: false
 
-        onClosed: if (!batchRunning) asSet = false
+        onClosed: {
+            filePicker.revision++
+            if (!batchRunning)
+                asSet = false
+        }
 
         function checkImport(background) {
             if (!app.imported?.questions.length && source.length)
@@ -4199,6 +4256,7 @@ ApplicationWindow {
                         textFormat: TextEdit.PlainText
                         readOnly: importDialog.busy
                         onTextChanged: {
+                            filePicker.revision++
                             importDialog.fileSource = ""
                             importDialog.fileName = ""
                             app.imported = null

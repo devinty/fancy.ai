@@ -260,7 +260,7 @@ function migrate(bank, review, reviewedSessionId, latestWrong, history, legacyMa
         const fullReview = savedReviews[attempt.sessionId]
         if (Array.isArray(fullReview?.questions) && Array.isArray(fullReview.answers)) {
             const recovered = record(archive, fullReview.questions, fullReview.answers, fullReview.timeByQuestion || [],
-                attempt, key, fullReview.grades || {}, fullReview.flags || [])
+                attempt, key, fullReview.grades || {}, fullReview.flags || [], fullReview.answerChecks || [])
             archive.correct = recovered.correct
             archive.wrong = recovered.wrong
             continue

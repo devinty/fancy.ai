@@ -2,6 +2,7 @@
 
 #include <sqlite3.h>
 #include <QCryptographicHash>
+#include <QJSEngine>
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -31,6 +32,7 @@
 Backend::Backend(QObject *parent) : QObject(parent)
 {
     bankSearchWorker.setMaxThreadCount(1);
+    questionFileReader.setMaxThreadCount(1);
     elapsedClock.start();
     const auto savedFolder = configuredDatabaseFolder();
     const auto legacyFolder = savedFolder.isEmpty() ? defaultDatabaseFolder() : savedFolder;
@@ -835,6 +837,32 @@ public:
                           sqlite3_column_bytes(statement.get(), 0));
     }
 
+    bool prune(const QSet<QString> &retained) const
+    {
+        if (!exec("PRAGMA secure_delete=ON") || !exec("BEGIN IMMEDIATE"))
+            return false;
+        sqlite3_stmt *raw = nullptr;
+        if (sqlite3_prepare_v2(db.get(), "SELECT ref FROM reviews", -1, &raw, nullptr) != SQLITE_OK)
+            return false;
+        Statement scan(raw, sqlite3_finalize);
+        QStringList obsolete;
+        int status;
+        while ((status = sqlite3_step(scan.get())) == SQLITE_ROW) {
+            const auto key = QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(scan.get(), 0)));
+            if (!retained.contains(key))
+                obsolete.append(key);
+        }
+        scan.reset();
+        if (status != SQLITE_DONE)
+            return false;
+        for (const auto &key : obsolete) {
+            auto statement = prepare("DELETE FROM reviews WHERE ref=?", key);
+            if (!statement || sqlite3_step(statement.get()) != SQLITE_DONE)
+                return false;
+        }
+        return exec("COMMIT");
+    }
+
 private:
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db{nullptr, sqlite3_close};
     using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
@@ -1085,6 +1113,14 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy)
     if (!writeJson(path, QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact))))
         return false;
     m_savedReviewReferences = reviews.toVariantMap();
+    if (QFileInfo::exists(QDir(m_databaseFolder).filePath("reviews.sqlite3")) && analyticsWriter.waitForDone(0)) {
+        QSet<QString> retained;
+        for (const auto &value : reviews)
+            if (value.isString())
+                retained.insert(value.toString());
+        if (!ReviewArchive(m_databaseFolder, true).prune(retained))
+            qWarning() << "Could not prune obsolete saved reviews";
+    }
     return true;
 }
 
@@ -1137,6 +1173,8 @@ Backend::~Backend()
 {
     bankSearchWorker.clear();
     bankSearchWorker.waitForDone();
+    questionFileReader.clear();
+    questionFileReader.waitForDone();
     analyticsWriter.waitForDone();
 }
 
@@ -1156,27 +1194,87 @@ bool Backend::exportFile(const QUrl &url, const QString &contents)
     return url.isLocalFile() && writeJson(url.toLocalFile(), contents);
 }
 
+bool Backend::removeReviewRollback()
+{
+    if (m_databaseFolder.isEmpty() || m_libraryReadOnly)
+        return false;
+    const QDir folder(m_databaseFolder);
+    if (!m_savedReviewReferences.isEmpty() || !analyticsWriter.waitForDone(0))
+        return false;
+    if (QFileInfo::exists(folder.filePath("reviews.sqlite3")) && !ReviewArchive(m_databaseFolder, true).prune({}))
+        return false;
+    const auto path = folder.filePath("library.json.pre-review-migration");
+    return !QFileInfo::exists(path) || QFile::remove(path);
+}
+
 void Backend::cancelNormalization()
 {
     if (normalizationReply)
         normalizationReply->abort();
 }
 
-QString Backend::readFile(const QUrl &url)
+namespace {
+QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
 {
     QFile file(url.toLocalFile());
     if (!url.isLocalFile() || !file.open(QIODevice::ReadOnly)) {
-        qWarning() << "Could not open import file" << file.errorString();
-        emit fileError("Could not open the selected file.");
+        error = QObject::tr("Could not open the selected file.");
         return {};
     }
-    const QByteArray data = file.readAll();
+    const auto tooLarge = [&] { error = QObject::tr("The selected file exceeds the %1 MiB limit.").arg(limit / (1024 * 1024)); };
+    if (file.size() > limit) {
+        tooLarge();
+        return {};
+    }
+    const auto data = file.read(std::min(limit + 1, file.size() + 1));
+    if (data.size() > limit || (file.error() == QFileDevice::NoError && !file.atEnd())) {
+        tooLarge();
+        return {};
+    }
     if (file.error() != QFileDevice::NoError) {
-        qWarning() << "Import file read failed" << data.size() << "bytes" << file.errorString();
-        emit fileError("Could not read the selected file.");
+        error = QObject::tr("Could not read the selected file.");
         return {};
     }
     return QString::fromUtf8(data);
+}
+}
+
+QString Backend::readFile(const QUrl &url)
+{
+    QString error;
+    const auto source = readBoundedFile(url, 256 * 1024 * 1024, error);
+    if (!error.isEmpty())
+        emit fileError(error);
+    return source;
+}
+
+void Backend::readQuestionFile(const QUrl &url, int revision)
+{
+    questionFileReader.clear();
+    questionFileReader.start([this, url, revision] {
+        QString error;
+        const auto source = readBoundedFile(url, 32 * 1024 * 1024, error);
+        QVariantMap normalized;
+        if (error.isEmpty()) {
+            QFile script(":/qt/qml/FancyAi/Import.js");
+            QJSEngine engine;
+            if (script.open(QIODevice::ReadOnly)) {
+                auto code = QString::fromUtf8(script.readAll());
+                code.remove(0, code.indexOf('\n') + 1); // Remove the QML-specific pragma.
+                const auto evaluated = engine.evaluate(code, "Import.js");
+                if (!evaluated.isError()) {
+                    const auto result = engine.globalObject().property("normalize").call({source});
+                    if (!result.isError())
+                        normalized = result.toVariant().toMap();
+                }
+            }
+            if (normalized.isEmpty())
+                error = tr("Could not process the question file.");
+        }
+        QMetaObject::invokeMethod(this, [this, revision, source, normalized, error] {
+            emit questionFileRead(revision, source, normalized, error);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void Backend::discover(const QString &endpoint, const QString &key, const QString &token)

@@ -94,7 +94,7 @@ ScrollView {
                         Layout.preferredWidth: Math.min(screen.compact ? 148 : 220, scoreBody.width * 0.43)
                         Layout.preferredHeight: Layout.preferredWidth
                         value: screen.scoreTotal ? Math.round(100 * screen.result.correct / screen.scoreTotal) + "%" : "—"
-                        caption: screen.scoreTotal ? "Score" : "Pending"
+                        caption: screen.scoreTotal ? "Score" : screen.result?.pending ? "Pending" : "Ungraded"
                         segments: screen.groups
                     }
                     ColumnLayout {
@@ -105,7 +105,7 @@ ScrollView {
                             Layout.fillWidth: true
                             role: "metric"
                             font.pixelSize: screen.compact ? Theme.typeSize.title : Theme.typeSize.metric
-                            text: screen.scoreTotal ? screen.result.correct + " / " + screen.scoreTotal : "Awaiting review"
+                            text: screen.scoreTotal ? screen.result.correct + " / " + screen.scoreTotal : screen.result?.pending ? "Awaiting review" : "No answers to grade"
                             wrapMode: Text.Wrap
                         }
                         ExpressiveText {

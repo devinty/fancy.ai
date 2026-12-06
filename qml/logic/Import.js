@@ -18,7 +18,7 @@ function display(value) {
     return ""
 }
 
-function answerIndex(answer, entries, choices, indexed, dictionary) {
+function answerIndex(answer, entries, choices, indexed, dictionary, textOnly) {
     const text = display(answer)
     if (!text)
         return -1
@@ -28,21 +28,21 @@ function answerIndex(answer, entries, choices, indexed, dictionary) {
     const value = text.toLowerCase()
     const named = entries.map(entry => entry[1] && typeof entry[1] === "object"
         ? display(field(entry[1], "id", "key")) : "")
-    const labels = dictionary ? [entries.map(entry => entry[0]), named, choices] : [named, choices]
+    const labels = textOnly ? [choices] : dictionary ? [entries.map(entry => entry[0]), named, choices] : [named, choices]
     for (const group of labels) {
         const match = group.indexOf(text)
         if (match >= 0)
-            return match
+            return group.lastIndexOf(text) === match ? match : -2
     }
     for (const group of labels) {
         const folded = group.map(label => label.toLowerCase())
         const match = folded.indexOf(value)
         if (match >= 0)
-            return folded.lastIndexOf(value) === match ? match : -1
+            return folded.lastIndexOf(value) === match ? match : -2
     }
-    if (/^[a-z]$/.test(value))
+    if (!textOnly && !dictionary && /^[a-z]$/.test(value))
         return value.charCodeAt(0) - 97
-    return typeof answer === "number" && !dictionary ? answer : -1
+    return !textOnly && typeof answer === "number" && !dictionary ? answer : -1
 }
 
 function correctChoices(node, raw, entries, choices) {
@@ -51,23 +51,27 @@ function correctChoices(node, raw, entries, choices) {
     const canonical = field(node, "correct")
     const keyed = field(node, "correctanswers", "correctanswer", "answer", "key", "correctoption", "solution")
     const text = field(node, "correctanswertext", "correctanswertexts")
-    const candidates = [[indices, true], [canonical, true], [keyed, false], [text, false]]
-    for (const [source, indexed] of candidates) {
+    const candidates = [[indices, true], [canonical, true], [keyed, false], [text, false, true]]
+    for (const [source, indexed, textOnly] of candidates) {
         const values = Array.isArray(source) ? source : [source]
         if (!values.length || source === undefined || source === null)
             continue
         const mapped = []
         const dictionary = !Array.isArray(raw)
         for (const value of values) {
-            const direct = answerIndex(value, entries, choices, indexed, dictionary)
+            const direct = answerIndex(value, entries, choices, indexed, dictionary, textOnly)
             if (direct >= 0) {
                 mapped.push(direct)
                 continue
             }
+            if (direct === -2) {
+                mapped.push(-1)
+                break
+            }
             // Try a literal answer first so delimiters inside option text stay intact.
             const parts = display(value).split(/\s*(?:[,;|&+]|\band\b)\s*/i)
             for (const part of parts)
-                mapped.push(answerIndex(part, entries, choices, indexed, dictionary))
+                mapped.push(answerIndex(part, entries, choices, indexed, dictionary, textOnly))
         }
         if (mapped.every(index => Number.isInteger(index) && index >= 0 && index < choices.length))
             return Array.from(new Set(mapped)).sort((a, b) => a - b)
@@ -118,15 +122,20 @@ function csvRecords(source) {
         rows.push(row)
     const headers = rows.shift() || []
     const names = headers.map(name => name.trim().toLowerCase().replace(/[^a-z0-9]/g, ""))
-    if (!names.some(name => ["text", "question", "prompt", "stem"].includes(name))
-            || !names.some(name => ["options", "choices", "type", "answer"].includes(name))
+    const promptFields = ["text", "question", "prompt", "stem", "statement", "questiontext", "questionbody"]
+    const structuredFields = ["options", "choices", "alternatives", "answers", "responses", "answerchoices",
+        "answeroptions", "answer", "correct", "correctanswer", "correctanswers", "correctindices",
+        "correctindexes", "answerindices", "correctindex", "answerindex", "correctoptionindex",
+        "correctanswertext", "correctanswertexts", "key", "correctoption", "solution"]
+    if (new Set(names).size !== names.length || !names.some(name => promptFields.includes(name))
+            || !names.some(name => structuredFields.includes(name) || name === "type" || name === "questiontype")
             || rows.some(fields => fields.length !== names.length))
         return null
     return rows.map(fields => {
         const record = Object.create(null)
         names.forEach((name, index) => {
             let cell = fields[index]
-            if (["options", "choices", "answer", "correct", "correctanswer"].includes(name)) {
+            if (structuredFields.includes(name)) {
                 try { cell = JSON.parse(cell) } catch (error) { /* Keep plain text fields. */ }
             }
             record[name] = cell
@@ -279,7 +288,7 @@ function fillMissing(question, draft) {
             const tags = tagList(draft.tags)
             if (tags.length)
                 updated.tags = tags
-        } else if (key === "answer" && !updated.correct.length && draft.answer?.length) {
+        } else if (key === "answer" && isMissingField(updated, "answer") && draft.answer?.length) {
             if (isMissingField(updated, "choices"))
                 continue
             const source = Object.assign({}, updated, { correct: undefined,
@@ -489,11 +498,9 @@ function normalize(source) {
             questions.push(Object.assign(details, { choices, correct }))
             continue
         }
-        const hasQuestions = Array.isArray(field(node, "questions"))
-        const children = Array.isArray(node) ? node : Object.entries(node)
-            .filter(([key, child]) => child && typeof child === "object"
-                && (!hasQuestions || !["attempt", "unavailableWrongAnswers", "answerHistory"].includes(key)))
-            .map(([, child]) => child)
+        const explicitQuestions = field(node, "questions")
+        const children = Array.isArray(node) ? node : Array.isArray(explicitQuestions) ? explicitQuestions
+            : Object.values(node).filter(child => child && typeof child === "object")
         if (!children.length && !Array.isArray(node))
             ++skipped
         for (let i = children.length - 1; i >= 0; --i)

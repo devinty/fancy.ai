@@ -88,6 +88,8 @@ public:
     Q_INVOKABLE bool exportFile(const QUrl &url, const QString &contents);
     Q_INVOKABLE void cancelNormalization();
     Q_INVOKABLE QString readFile(const QUrl &url);
+    Q_INVOKABLE void readQuestionFile(const QUrl &url, int revision);
+    Q_INVOKABLE bool removeReviewRollback();
     Q_INVOKABLE void discover(const QString &endpoint, const QString &key, const QString &token);
     Q_INVOKABLE void studio(const QString &endpoint, const QString &key, const QString &model,
                             int task, const QString &source);
@@ -107,6 +109,7 @@ signals:
     void modelsReady(const QString &endpoint, const QStringList &models, const QString &error, const QString &token);
     void studioChunk(const QString &text);
     void normalized(const QString &result, const QString &error);
+    void questionFileRead(int revision, const QString &source, const QVariantMap &normalized, const QString &error);
     void fileError(const QString &error);
 
 private:
@@ -138,5 +141,6 @@ private:
     void discoverAt(const QString &endpoint, const QString &key, const QString &token, bool ollamaTags);
     QThreadPool analyticsWriter;
     QThreadPool bankSearchWorker;
+    QThreadPool questionFileReader;
     QVariantList bankSearchSource;
 };

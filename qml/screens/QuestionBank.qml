@@ -134,6 +134,13 @@ Item {
         sourceDirty = true
         queueSearch()
     }
+    Timer {
+        interval: 60000
+        repeat: true
+        running: screen.visible && (screen.scope === 3 || screen.resultSnapshot.recent > 0)
+        onTriggered: screen.queueSearch()
+    }
+
     onFiltersChanged: queueSearch()
     onMasteredChanged: queueSearch()
     onFilterAnnotationsChanged: queueSearch()
@@ -163,7 +170,7 @@ Item {
 
     onVisibleChanged: {
         if (visible) {
-            if (sourceDirty)
+            if (sourceDirty || scope === 3 || resultSnapshot.recent > 0)
                 queueSearch()
             else
                 Qt.callLater(runSearch)

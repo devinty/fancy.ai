@@ -28,9 +28,10 @@ int main(int argc, char **argv)
         return 1;
     const QString root = QString::fromLocal8Bit(argv[1]);
     QJSEngine js;
-    js.globalObject().setProperty("QuestionImport", script(js, root + "/Import.js", "normalize"));
-    js.globalObject().setProperty("Practice", script(js, root + "/Practice.js", "result, summarize"));
+    js.globalObject().setProperty("QuestionImport", script(js, root + "/Import.js", "normalize, fillMissing"));
+    js.globalObject().setProperty("Practice", script(js, root + "/Practice.js", "result, summarize, keyed, answerText"));
 
+    js.globalObject().setProperty("AnswerHistory", script(js, root + "/AnswerHistory.js", "migrate"));
     const auto result = js.evaluate(R"JS(
         function assert(condition, message) {
             if (!condition) throw new Error(message);
@@ -53,6 +54,26 @@ int main(int argc, char **argv)
         }] }));
         assert(imported.questions.length === 1 && imported.questions[0].correct.join(",") === "0,2",
             "The documented import format did not normalize correctly");
+        const normalize = value => QuestionImport.normalize(JSON.stringify(value));
+        const sample = { prompt: "Pick a color", choices: ["Red", "Blue"], uid: "color", type: "choice" };
+        assert(!normalize(Object.assign({}, sample, {choices: ["Red", "Red"], answer: "Red"})).questions[0].correct.length,
+            "Duplicate option text was accepted as an answer key");
+        assert(!normalize(Object.assign({}, sample, {choices: {X: "Red", Y: "Blue"}, answer: "A"})).questions[0].correct.length,
+            "Unknown dictionary answer was accepted as a positional key");
+        assert(!normalize(Object.assign({}, sample, {correctAnswerText: "B"})).questions[0].correct.length,
+            "An answer-text field was treated as a positional key");
+        assert(QuestionImport.normalize("prompt,prompt,type,answer\nfirst,second,fill,right").error,
+            "Duplicate CSV fields overwrote values");
+        const csv = QuestionImport.normalize('prompt,alternatives,correct\nTest,"[""A"",""B""]",0');
+        assert(csv.questions[0]?.correct[0] === 0, "CSV aliases did not reach normalization");
+        assert(normalize({ questions: [sample], metadata: {prompt: "Side metadata"} }).questions.length === 1,
+            "Metadata was imported as a question");
+        const filled = QuestionImport.fillMissing(Object.assign({}, sample, {correct: [9]}), {answer: ["Blue"]});
+        assert(filled.question.correct[0] === 1, "Invalid nonempty key was not repaired");
+        const archive = AnswerHistory.migrate([sample], null, "", [], [{sessionId:"a"}], {},
+            item => item.uid, item => item.uid, () => 0,
+            {a:{questions:[Object.assign({}, sample, {correct:[0]})], answers:[[]], answerChecks:[true]}});
+        assert(archive.wrong.color?.attempts.length === 1, "Checked blank was dropped during history recovery");
     )JS", "study-logic");
     if (result.isError()) {
         std::fprintf(stderr, "%s\n%s\n", qPrintable(result.toString()), qPrintable(result.property("stack").toString()));

@@ -203,12 +203,12 @@ Item {
                     }
                     ReviewItem {
                         text: "Review answers"
-                        enabled: !!screen.controller.lastReview && !screen.controller.active
+                        enabled: screen.controller.canReview(screen.controller.lastResult?.sessionId || "") && !screen.controller.active
                         onTriggered: screen.studyAction("review")
                     }
                     ReviewItem {
                         text: "Retry missed"
-                        enabled: screen.controller.lastWrong.length > 0 && !screen.controller.active && !screen.controller.pendingAttempt
+                        enabled: screen.controller.lastMissed.length > 0 && !screen.controller.active && !screen.controller.pendingAttempt
                         onTriggered: screen.studyAction("retry")
                     }
                     ReviewItem { text: "Flashcards"; opensOverlay: true; onTriggered: screen.studyAction("flashcards") }
