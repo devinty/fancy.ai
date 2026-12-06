@@ -78,6 +78,8 @@ public:
     Q_INVOKABLE QString loadLibrary();
     Q_INVOKABLE QVariantMap loadDashboardSnapshot() const;
     Q_INVOKABLE void saveDashboardSnapshot(const QVariantMap &snapshot) const;
+    Q_INVOKABLE QVariantMap dueStudyReview(qint64 cutoff) const;
+    Q_INVOKABLE bool rateStudyReview(const QVariantMap &previous, const QVariantMap &next);
     Q_INVOKABLE QString loadReview(const QString &reference) const;
     Q_INVOKABLE QString expandReviews(const QString &library) const;
     Q_INVOKABLE QVariantMap savedReviewReferences() const { return m_savedReviewReferences; }

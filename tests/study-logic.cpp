@@ -32,10 +32,27 @@ int main(int argc, char **argv)
     js.globalObject().setProperty("Practice", script(js, root + "/Practice.js", "result, summarize, keyed, answerText"));
 
     js.globalObject().setProperty("AnswerHistory", script(js, root + "/AnswerHistory.js", "migrate"));
+    js.globalObject().setProperty("SpacedReview", script(js, root + "/SpacedReview.js", "schedule"));
     const auto result = js.evaluate(R"JS(
         function assert(condition, message) {
             if (!condition) throw new Error(message);
         }
+        const now = new Date(2026, 0, 1, 12).getTime();
+        const base = { ease: 2.5, repetitions: 0, interval: 0 };
+        const expectedEase = { Again: 2.18, Hard: 2.36, Good: 2.5, Easy: 2.6 };
+        for (const [rating, ease] of Object.entries(expectedEase)) {
+            const next = SpacedReview.schedule(base, rating, now);
+            assert(Math.abs(next.ease - ease) < 0.00001, "Unexpected ease for " + rating);
+            assert(next.repetitions === (rating === "Again" ? 0 : 1), "Unexpected repetitions");
+            assert(next.interval === (rating === "Again" ? 0 : 1) && next.due > now, "Unexpected next due");
+        }
+        const good = SpacedReview.schedule(base, "Good", now);
+        const second = SpacedReview.schedule(good, "Good", now);
+        assert(second.interval === 6 && SpacedReview.schedule(second, "Good", now).interval === 15,
+            "SM-2 intervals did not grow");
+        const lapse = SpacedReview.schedule({ease: 1.31, repetitions: 9, interval: 42}, "Again", now);
+        assert(lapse.ease === 1.3 && lapse.interval === 0 && lapse.repetitions === 0, "Lapse or floor failed");
+
         const choice = { type: "choice", section: "Sample", choices: ["A", "B", "C"], correct: [0, 2] };
         const descriptive = { type: "descriptive", section: "Sample" };
         const summary = Practice.summarize([choice, choice, choice, descriptive],

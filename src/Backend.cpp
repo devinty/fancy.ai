@@ -819,6 +819,85 @@ public:
             db.reset();
     }
 
+    bool migrateStudy()
+    {
+        auto version = prepare("SELECT user_version FROM pragma_user_version");
+        if (!version || sqlite3_step(version.get()) != SQLITE_ROW)
+            return false;
+        const int current = sqlite3_column_int(version.get(), 0);
+        version.reset();
+        if (current >= 1)
+            return true;
+        return exec("BEGIN IMMEDIATE;"
+                    "CREATE TABLE review_queue (key TEXT PRIMARY KEY, ease REAL NOT NULL DEFAULT 2.5,"
+                    " interval INTEGER NOT NULL DEFAULT 0, repetitions INTEGER NOT NULL DEFAULT 0,"
+                    " due INTEGER NOT NULL) WITHOUT ROWID;"
+                    "CREATE INDEX review_queue_due ON review_queue(due,key);"
+                    "PRAGMA user_version=1; COMMIT;");
+    }
+
+    bool syncQueue(const QJsonObject &library) const
+    {
+        if (!exec("BEGIN IMMEDIATE; CREATE TEMP TABLE live_review_keys (key TEXT PRIMARY KEY);"))
+            return false;
+        const auto insert = [&](const QString &key, qint64 due, bool enqueue) {
+            auto live = prepare("INSERT OR IGNORE INTO live_review_keys VALUES (?)", key);
+            if (!live || sqlite3_step(live.get()) != SQLITE_DONE)
+                return false;
+            if (!enqueue)
+                return true;
+            auto item = prepare("INSERT OR IGNORE INTO review_queue(key,due) VALUES (?,?)", key);
+            return item && sqlite3_bind_int64(item.get(), 2, due) == SQLITE_OK
+                && sqlite3_step(item.get()) == SQLITE_DONE;
+        };
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        QSet<QString> missed;
+        for (const auto &uid : library.value("lastMissed").toArray())
+            missed.insert(uid.toString());
+        if (library.value("history").toArray().isEmpty() && !exec("DELETE FROM review_queue WHERE key LIKE 'question:%'"))
+            return false;
+        for (const auto &row : library.value("bank").toArray()) {
+            const auto uid = row.toObject().value("uid").toString();
+            if (!uid.isEmpty() && !insert("question:" + uid, now, missed.contains(uid)))
+                return false;
+        }
+        for (const auto &row : library.value("flashcards").toArray()) {
+            const auto card = row.toObject();
+            const auto uid = card.value("uid").toString();
+            if (!uid.isEmpty() && !insert("card:" + uid, card.value("due").toInteger(now), true))
+                return false;
+        }
+        return exec("DELETE FROM review_queue WHERE key NOT IN (SELECT key FROM live_review_keys); COMMIT");
+    }
+
+    QVariantMap dueReview(qint64 cutoff) const
+    {
+        auto statement = prepare("SELECT key,ease,interval,repetitions,due,count(*) OVER () "
+                                 "FROM review_queue WHERE due < ? ORDER BY due,key LIMIT 1");
+        if (!statement || sqlite3_bind_int64(statement.get(), 1, cutoff) != SQLITE_OK
+            || sqlite3_step(statement.get()) != SQLITE_ROW)
+            return {};
+        return {{"key", QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(statement.get(), 0)))},
+                {"ease", sqlite3_column_double(statement.get(), 1)}, {"interval", sqlite3_column_int(statement.get(), 2)},
+                {"repetitions", sqlite3_column_int(statement.get(), 3)}, {"due", sqlite3_column_int64(statement.get(), 4)},
+                {"count", sqlite3_column_int(statement.get(), 5)}};
+    }
+
+    bool rateReview(const QVariantMap &previous, const QVariantMap &next) const
+    {
+        auto statement = prepare("UPDATE review_queue SET ease=?,interval=?,repetitions=?,due=? WHERE key=? AND due=?");
+        if (!statement)
+            return false;
+        const auto key = previous.value("key").toString().toUtf8();
+        sqlite3_bind_double(statement.get(), 1, next.value("ease").toDouble());
+        sqlite3_bind_int(statement.get(), 2, next.value("interval").toInt());
+        sqlite3_bind_int(statement.get(), 3, next.value("repetitions").toInt());
+        sqlite3_bind_int64(statement.get(), 4, next.value("due").toLongLong());
+        sqlite3_bind_text(statement.get(), 5, key.constData(), key.size(), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(statement.get(), 6, previous.value("due").toLongLong());
+        return sqlite3_step(statement.get()) == SQLITE_DONE && sqlite3_changes(db.get()) == 1;
+    }
+
     bool exec(const char *sql) const { return db && sqlite3_exec(db.get(), sql, nullptr, nullptr, nullptr) == SQLITE_OK; }
 
     bool store(const QString &key, const QByteArray &payload) const
@@ -867,14 +946,14 @@ private:
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db{nullptr, sqlite3_close};
     using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
 
-    Statement prepare(const char *sql, const QString &reference) const
+    Statement prepare(const char *sql, const QString &reference = {}) const
     {
         sqlite3_stmt *raw = nullptr;
         if (db)
             sqlite3_prepare_v2(db.get(), sql, -1, &raw, nullptr);
         Statement statement(raw, sqlite3_finalize);
         const auto key = reference.toUtf8();
-        if (statement && sqlite3_bind_text(statement.get(), 1, key.constData(), key.size(), SQLITE_TRANSIENT) != SQLITE_OK)
+        if (statement && !reference.isNull() && sqlite3_bind_text(statement.get(), 1, key.constData(), key.size(), SQLITE_TRANSIENT) != SQLITE_OK)
             statement.reset();
         return statement;
     }
@@ -961,6 +1040,10 @@ QString Backend::openDatabaseFolder(const QString &folder)
         return tr("The database folder is not writable. Choose a writable folder.");
     }
 
+    const bool hadArchive = QFileInfo::exists(directory.filePath("reviews.sqlite3"));
+    if (!ReviewArchive(directory.path(), true).migrateStudy())
+        return tr("Could not migrate the study database.");
+
     QSettings settings;
     settings.setValue("storage/databaseFolder", directory.path());
     settings.sync();
@@ -970,6 +1053,11 @@ QString Backend::openDatabaseFolder(const QString &folder)
     }
     m_databaseLock = std::move(lock);
     m_databaseFolder = directory.path();
+    if (!hadArchive || !QFileInfo::exists(directory.filePath("dashboard-cache.json"))) {
+        const auto library = QJsonDocument::fromJson(readDatabaseFile("library.json").toUtf8());
+        if (library.isObject() && !ReviewArchive(m_databaseFolder, true).syncQueue(library.object()))
+            qWarning() << "Could not initialize the review queue";
+    }
     qInfo() << "Opened database folder" << m_databaseFolder;
     emit databaseFolderChanged();
     return {};
@@ -1047,6 +1135,8 @@ QString Backend::loadLibrary()
     if (!document.isObject())
         return contents;
     const auto data = document.object();
+    if (!ReviewArchive(m_databaseFolder, true).syncQueue(data))
+        qWarning() << "Could not reconcile the review queue";
     const auto reviews = data.value("attemptReviews").toObject();
     const bool needsMigration = std::any_of(reviews.constBegin(), reviews.constEnd(),
         [](const QJsonValue &review) { return review.isObject(); })
@@ -1059,6 +1149,17 @@ QString Backend::loadLibrary()
     protectLibrary();
     emit fileError(tr("Could not migrate saved reviews. The original library was kept."));
     return contents;
+}
+
+QVariantMap Backend::dueStudyReview(qint64 cutoff) const
+{
+    return m_databaseFolder.isEmpty() ? QVariantMap{} : ReviewArchive(m_databaseFolder, false).dueReview(cutoff);
+}
+
+bool Backend::rateStudyReview(const QVariantMap &previous, const QVariantMap &next)
+{
+    return !m_databaseFolder.isEmpty() && !m_libraryReadOnly
+        && ReviewArchive(m_databaseFolder, true).rateReview(previous, next);
 }
 
 QString Backend::loadReview(const QString &reference) const
@@ -1112,6 +1213,8 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy)
     data.insert("attemptReviews", reviews);
     if (!writeJson(path, QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact))))
         return false;
+    if (!ReviewArchive(m_databaseFolder, true).syncQueue(data))
+        qWarning() << "Could not reconcile the review queue after saving";
     m_savedReviewReferences = reviews.toVariantMap();
     if (QFileInfo::exists(QDir(m_databaseFolder).filePath("reviews.sqlite3")) && analyticsWriter.waitForDone(0)) {
         QSet<QString> retained;

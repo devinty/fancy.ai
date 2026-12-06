@@ -7,6 +7,7 @@ import "Import.js" as QuestionImport
 import "Practice.js" as Practice
 import "AnswerHistory.js" as AnswerHistory
 import "Exam.js" as Exam
+import "SpacedReview.js" as SpacedReview
 
 ApplicationWindow {
     id: app
@@ -248,6 +249,14 @@ ApplicationWindow {
         property string aiFallbackEndpoints: "[]"
     }
 
+    property int dueStudyCount: 0
+
+    function refreshDueStudy() {
+        const tomorrow = new Date()
+        tomorrow.setHours(24, 0, 0, 0)
+        dueStudyCount = aiBackend.dueStudyReview(tomorrow.getTime()).count || 0
+    }
+
     function librarySnapshot() {
         return { bank, savedSets, mastered, masteryRevisions, history, lastWrong, lastMissed, lastResult, lastReview,
                  annotations, flashcards, importHistory, discardedAttemptId, attemptReviews, plannedTest }
@@ -285,6 +294,7 @@ ApplicationWindow {
             flushAnswerHistory()
         }
         Qt.callLater(rememberDashboard)
+        refreshDueStudy()
         if (completionSavePending) {
             completionSavePending = false
             if (!aiBackend.saveAttempt(""))
@@ -452,6 +462,7 @@ ApplicationWindow {
     }
 
     function openWorkspace() {
+        refreshDueStudy()
         studyLoaded = false
         dashboardSnapshot = null
         const cached = aiBackend.loadDashboardSnapshot()
@@ -469,6 +480,7 @@ ApplicationWindow {
             return
         studyLoaded = true
         initialize()
+        refreshDueStudy()
         dashboardSnapshot = null
         rememberDashboard()
     }
@@ -1738,6 +1750,13 @@ ApplicationWindow {
     }
 
     Timer {
+        interval: 60000
+        running: app.dashboardOpen
+        repeat: true
+        onTriggered: app.refreshDueStudy()
+    }
+
+    Timer {
         interval: 1000
         repeat: true
         running: (!!app.plannedTest && !app.plannedTest.notified) || scheduler.visible
@@ -2036,7 +2055,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     property bool visited: false
                     active: visited || app.mode === 4
-                    onLoaded: Qt.callLater(() => dashboardLoader.visited = true)
+                    onLoaded: Qt.callLater(() => { dashboardLoader.visited = true; app.refreshDueStudy() })
                     sourceComponent: Dashboard {
                         controller: app
                         core: aiBackend
@@ -2048,6 +2067,7 @@ ApplicationWindow {
                         nextTestDue: app.plannedTestDue
 
                         onNavigate: destination => app.mode = destination
+                        onStartReview: { app.loadStudyData(); flashcardReview.showNext() }
                         onScheduleTest: { app.loadStudyData(); scheduler.openPlanner() }
                         onStartTest: {
                             if (app.active)
@@ -3200,26 +3220,34 @@ ApplicationWindow {
 
     Panel {
         id: flashcardReview
+        property var scheduled: null
         property var card: null
         property bool revealed: false
-        readonly property var displayedCard: card ? app.displayedFlashcard(card) : null
+        readonly property var displayedCard: card?.front !== undefined ? app.displayedFlashcard(card)
+            : card ? { front: card.prompt, back: app.flashcardBack(card) } : null
         width: Math.min(app.width - 36, 580)
-        title: "Flashcards"
+        title: "Spaced review"
 
         function showNext() {
-            card = app.flashcards.filter(item => item.due <= Date.now()).sort((a, b) => a.due - b.due)[0] || null
+            const item = aiBackend.dueStudyReview(Date.now() + 1)
+            const key = item.key || ""
+            scheduled = key ? item : null
+            card = key.startsWith("card:") ? app.flashcards.find(entry => entry.uid === key.slice(5))
+                 : key.startsWith("question:") ? app.bank.find(entry => entry.uid === key.slice(9)) : null
             revealed = false
-            open()
+            app.refreshDueStudy()
+            if (!visible)
+                open()
         }
 
-        function rate(good) {
-            const interval = good ? Math.max(1, Math.round(card.interval * 2)) : 0
-            const delay = good ? interval * 86400000 : 10 * 60000
-            const previous = app.flashcards
-            app.flashcards = previous.map(item => item.uid === card.uid
-                ? Object.assign({}, item, { interval, due: Date.now() + delay }) : item)
-            if (app.persistEdit({flashcards: previous}))
+        function rate(rating) {
+            if (!card || !revealed || !scheduled)
+                return
+            const next = SpacedReview.schedule(scheduled, rating, Date.now())
+            if (aiBackend.rateStudyReview(scheduled, next))
                 showNext()
+            else
+                app.notice = "Could not save the review rating."
         }
 
         body: ColumnLayout {
@@ -3240,7 +3268,7 @@ ApplicationWindow {
                     opacity: cardMotion.opacity
                     transform: Rotation { origin.x: cardScroll.width / 2; axis.y: 1; angle: cardMotion.offset }
                     width: cardScroll.availableWidth
-                    text: !flashcardReview.card ? "No flashcards due. Create cards from a question’s Notes panel."
+                    text: !flashcardReview.card ? "No reviews are due right now."
                           : flashcardReview.displayedCard.front + (flashcardReview.revealed ? "\n\n" + flashcardReview.displayedCard.back : "")
                 }
             }
@@ -3248,8 +3276,15 @@ ApplicationWindow {
 
         footer: ExpressiveActions {
             Action { glyph: 0; text: "Show answer"; visible: !!flashcardReview.card && !flashcardReview.revealed; onClicked: flashcardReview.revealed = true }
-            Action { glyph: 6; text: "Again"; visible: flashcardReview.revealed; onClicked: flashcardReview.rate(false) }
-            Action { glyph: 16; text: "Good"; visible: flashcardReview.revealed; primary: true; onClicked: flashcardReview.rate(true) }
+            Repeater {
+                model: flashcardReview.card && flashcardReview.revealed ? ["Again", "Hard", "Good", "Easy"] : []
+                Action {
+                    required property string modelData
+                    text: modelData
+                    primary: modelData === "Good"
+                    onClicked: flashcardReview.rate(modelData)
+                }
+            }
             Action {
                 text: "Manage cards"
                 enabled: app.flashcards.length > 0

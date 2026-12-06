@@ -16,6 +16,7 @@ Item {
 
     signal navigate(int destination)
     signal scheduleTest
+    signal startReview
     signal startTest
     signal practiceMode
 
@@ -303,6 +304,30 @@ Item {
                 NextTestCard {
                     Layout.fillWidth: content.width < 690
                     Layout.preferredWidth: Math.min(500, content.width * 0.43)
+                }
+            }
+
+            TonalCard {
+                Layout.fillWidth: true
+                implicitHeight: dueRow.implicitHeight + 24
+
+                RowLayout {
+                    id: dueRow
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 16
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Body { text: "Due today"; font.bold: true }
+                        Body { text: qsTr("%n review item(s)", "", dashboard.controller.dueStudyCount) }
+                    }
+                    QuickActionTile {
+                        text: "Start review"
+                        symbol: 26
+                        enabled: dashboard.controller.dueStudyCount > 0
+                        onClicked: dashboard.startReview()
+                    }
                 }
             }
 
