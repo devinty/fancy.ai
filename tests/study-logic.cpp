@@ -33,6 +33,7 @@ int main(int argc, char **argv)
 
     js.globalObject().setProperty("AnswerHistory", script(js, root + "/AnswerHistory.js", "migrate"));
     js.globalObject().setProperty("SpacedReview", script(js, root + "/SpacedReview.js", "schedule"));
+    js.globalObject().setProperty("SectionTiming", script(js, root + "/SectionTiming.js", "plan, start, advance, permits, validState"));
     const auto result = js.evaluate(R"JS(
         function assert(condition, message) {
             if (!condition) throw new Error(message);
@@ -63,6 +64,31 @@ int main(int argc, char **argv)
             && summary.seconds === 40, "Unexpected quiz summary");
         assert(Practice.result(choice, [0]) === "wrong", "Partial selection earned credit");
         assert(Practice.result(choice, [0, 2], undefined, true) === "correct", "Checking changed an existing result");
+
+        const penalized = Object.assign({}, choice, {negativeMark: 0.5});
+        const rules = {correct: 2, wrong: 1, blank: 0};
+        const score = (question, answers, checked) =>
+            Practice.summarize([question], [answers], 0, "Fixture", rules, {}, [checked]);
+        assert(score(penalized, [0, 2], false).points === 2, "Correct answer received a deduction");
+        assert(score(penalized, [0], false).points === -0.5, "Wrong answer missed override");
+        assert(score(penalized, [], false).points === 0, "Skipped question was penalized");
+        assert(score(penalized, [], true).penalty === 0.5, "Checked blank was not penalized");
+        assert(score(choice, [0], false).penalty === 1, "Legacy set deduction changed");
+        assert(score(Object.assign({}, choice, {negativeMark: 0}), [0], false).penalty === 0,
+            "Explicit zero did not override set deduction");
+        const timeline = SectionTiming.plan([{section: "A"}, {section: "B"}, {section: "A"}], {A: 1, B: 2});
+        const start = SectionTiming.start(timeline.sections);
+        assert(start.expires === 60000 && SectionTiming.advance(timeline.sections, start, 59999) === start,
+            "Section ended early");
+        const next = SectionTiming.advance(timeline.sections, start, 60000);
+        assert(next.index === 1 && next.expires === 180000 && timeline.sections[1].start === 2
+            && !SectionTiming.permits(timeline.sections[1], 1), "Expired section was not locked");
+        assert(SectionTiming.advance(timeline.sections, start, 180000).index === 2, "Overdue session did not finish");
+        assert(SectionTiming.advance(timeline.sections, start, 10000, true).expires === 130000, "Early advance kept old deadline");
+        const partial = SectionTiming.plan([{section: "A"}, {section: "B"}], {A: 1});
+        assert(SectionTiming.advance(partial.sections, SectionTiming.start(partial.sections), 70000).expires === 0,
+            "Untimed section received a deadline");
+        assert(SectionTiming.start(SectionTiming.plan([choice], null).sections) === null, "Legacy timer changed");
 
         const imported = QuestionImport.normalize(JSON.stringify({ questions: [{
             question: "Select the even numbers.",

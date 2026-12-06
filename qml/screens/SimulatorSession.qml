@@ -116,6 +116,15 @@ Item {
                                       + (app.untimed ? " · Untimed" : " · Timed · " + Math.round(app.duration / 60) + " min")
                                 elide: Text.ElideRight
                             }
+                            ExpressiveText {
+                                Layout.fillWidth: true
+                                visible: app.active
+                                role: "caption"
+                                text: "Incorrect penalty: " + app.currentPenalty
+                                    + (app.currentTimedSection?.limit ? " · Section remaining: " + app.formatClock(app.sectionSeconds, false) : "")
+                                wrapMode: Text.Wrap
+                            }
+
                         }
                     }
 
@@ -404,19 +413,23 @@ Item {
                             SessionButton {
                                 symbol: 21
                                 text: "Previous"
-                                enabled: app.current > 0
-                                onClicked: --app.current
+                                enabled: app.canVisitQuestion(app.current - 1)
+                                onClicked: app.visitQuestion(app.current - 1)
                             }
                             Item { Layout.fillWidth: true }
                             SessionButton {
                                 filled: true
                                 symbol: app.current === app.questions.length - 1 && !app.finished ? 16 : 22
-                                text: app.current === app.questions.length - 1 && !app.finished ? "Finish" : "Next"
+                                text: app.current === app.questions.length - 1 && !app.finished ? "Finish"
+                                    : app.currentTimedSection && !app.canVisitQuestion(app.current + 1) ? "Next section" : "Next"
                                 enabled: !app.finished || app.current < app.questions.length - 1
                                 onClicked: {
-                                    if (app.current < app.questions.length - 1)
-                                        ++app.current
-                                    else
+                                    if (app.canVisitQuestion(app.current + 1))
+                                        app.visitQuestion(app.current + 1)
+                                    else if (app.current < app.questions.length - 1) {
+                                        if (app.acceptsExamInput())
+                                            app.advanceSection()
+                                    } else
                                         session.submitRequested()
                                 }
                             }
@@ -484,8 +497,9 @@ Item {
                                     + (app.answerChecks[index] ? ", answer checked" : "")
                                     + (app.flags[index] ? ", flagged" : "")
                                 Accessible.selected: currentQuestion
+                                enabled: app.canVisitQuestion(index)
                                 onClicked: {
-                                    app.current = index
+                                    app.visitQuestion(index)
                                     if (session.narrow)
                                         viewport.contentY = 0
                                 }

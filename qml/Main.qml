@@ -8,6 +8,7 @@ import "Practice.js" as Practice
 import "AnswerHistory.js" as AnswerHistory
 import "Exam.js" as Exam
 import "SpacedReview.js" as SpacedReview
+import "SectionTiming.js" as SectionTiming
 
 ApplicationWindow {
     id: app
@@ -107,6 +108,12 @@ ApplicationWindow {
     property string sessionId: ""
     property bool untimed: false
     readonly property var defaultMarking: ({ correct: 1, wrong: 0, blank: 0 })
+    property var sectionLimits: null
+    property var timedSections: []
+    property var sectionState: null
+    property int sectionSeconds: 0
+    readonly property var currentTimedSection: active && sectionState ? timedSections[sectionState.index] : null
+    readonly property real currentPenalty: Practice.incorrectPenalty(question, marking)
     property var marking: defaultMarking
     property var questions: []
     property string examTitle: ""
@@ -367,6 +374,7 @@ ApplicationWindow {
         const offset = wall - now
         return { sessionId, questions, answers, flags, answerChecks, current, examTitle, duration,
                  startedAt: startedAt + offset, deadline: deadline + offset, untimed, marking, timeByQuestion,
+                 sectionLimits, sectionState,
                  clock: { bootId: aiBackend.clockBootId, startedAt, deadline } }
     }
 
@@ -387,6 +395,8 @@ ApplicationWindow {
             finish()
             return
         }
+        if (!checkSectionClock(now) && !active)
+            return
         const attempt = Object.assign(attemptSnapshot(now, wall), { pausedAt: wall })
         if (!aiBackend.saveAttempt(JSON.stringify(attempt))) {
             notice = "Could not save the pause. The test is still running."
@@ -453,12 +463,17 @@ ApplicationWindow {
         questionOpenedAt = now
         untimed = attempt.untimed
         marking = attempt.marking || defaultMarking
+        sectionLimits = attempt.sectionLimits || null
+        timedSections = SectionTiming.plan(questions, sectionLimits).sections
+        sectionState = attempt.sectionState || SectionTiming.start(timedSections)
         updateExamClocks(now)
         finished = false
         active = true
         mode = 2
         if (!untimed && !remaining)
             finish()
+        else
+            checkSectionClock(now)
     }
 
     function openWorkspace() {
@@ -640,6 +655,7 @@ ApplicationWindow {
                     : typeof answer === "string" || (item.type === "numerical" && Number.isFinite(answer)))
             && (item.tags === undefined || (Array.isArray(item.tags) && item.tags.every(tag => typeof tag === "string")))
             && (item.scenario === undefined || typeof item.scenario === "string")
+            && (item.negativeMark === undefined || (Number.isFinite(item.negativeMark) && item.negativeMark >= 0))
             && (item.sourceId === undefined || typeof item.sourceId === "string")
     }
 
@@ -661,7 +677,8 @@ ApplicationWindow {
             && (review.grades === undefined || (review.grades && typeof review.grades === "object"
                 && !Array.isArray(review.grades) && Object.keys(review.grades).every(index =>
                     /^\d+$/.test(index) && Number(index) < length && ["correct", "wrong"].includes(review.grades[index]))))
-            && validMarking(review.marking)
+            && validMarking(review.marking) && SectionTiming.validLimits(review.sectionLimits)
+            && (!checkpoint || SectionTiming.validState(items, review.sectionLimits, review.sectionState, review.current))
             && typeof review.untimed === "boolean"
             && Number.isFinite(review.duration) && review.duration >= 0
             && (!checkpoint || (typeof review.sessionId === "string" && review.sessionId.length > 0
@@ -679,7 +696,8 @@ ApplicationWindow {
             if (![1, 2].includes(data?.version) || !Array.isArray(data.bank) || !data.bank.every(validStoredQuestion)
                     || !Array.isArray(data.savedSets) || !data.savedSets.every(set => set && typeof set.name === "string"
                         && Array.isArray(set.ids) && set.ids.every(uid => typeof uid === "string")
-                        && Number.isFinite(set.minutes) && set.minutes > 0 && validMarking(set.marking))
+                        && Number.isFinite(set.minutes) && set.minutes > 0 && validMarking(set.marking)
+                        && SectionTiming.validLimits(set.sectionLimits))
                     || !Array.isArray(data.history) || !data.history.every(item => item && typeof item === "object"
                         && (item.wrongIds === undefined || Array.isArray(item.wrongIds)))
                     || (data.lastWrong !== undefined && (!Array.isArray(data.lastWrong)
@@ -764,7 +782,7 @@ ApplicationWindow {
         const items = attempt?.questions || questions
         if (items.length)
             begin(items, attempt?.examTitle || examTitle, (attempt?.duration ?? duration) / 60,
-                attempt?.untimed ?? untimed, attempt?.marking || marking, true)
+                attempt?.untimed ?? untimed, attempt?.marking || marking, true, false, attempt?.sectionLimits ?? sectionLimits)
     }
 
     function masteryId(question) {
@@ -1147,7 +1165,7 @@ ApplicationWindow {
         }
     }
 
-    function begin(items, title, minutes, practice, rules, exactQuestions, retry) {
+    function begin(items, title, minutes, practice, rules, exactQuestions, retry, limits) {
         if (!finishRestoringCheckpoint() || (completionSavePending && !persist()))
             return
         if (!exactQuestions && (active || pendingAttempt)) {
@@ -1158,7 +1176,9 @@ ApplicationWindow {
             notice = "Finish, resume, or discard your current test before starting another one."
             return
         }
-        const eligible = exactQuestions || retry ? items : items.filter(keepForPractice)
+        const plan = SectionTiming.plan(exactQuestions || retry ? items : items.filter(keepForPractice),
+                                        practice ? null : limits)
+        const eligible = plan.questions
         if (!eligible.length) {
             notice = items.length ? "All questions in this set are excluded by your skip settings." : "No eligible questions in this set."
             return
@@ -1169,6 +1189,9 @@ ApplicationWindow {
         pendingAttempt = null
         untimed = !!practice
         marking = rules || defaultMarking
+        sectionLimits = plan.sections.length ? limits : null
+        timedSections = plan.sections
+        sectionState = SectionTiming.start(timedSections)
         sessionId = String(Date.now()) + "-" + Math.random().toString(36).slice(2)
         current = 0
         answers = eligible.map(() => [])
@@ -1186,6 +1209,7 @@ ApplicationWindow {
         timingIndex = current
         questionOpenedAt = startedAt
         deadline = startedAt + duration * 1000
+        updateExamClocks(startedAt)
         finished = false
         active = true
         mode = 2
@@ -1193,14 +1217,46 @@ ApplicationWindow {
         checkpoint()
     }
 
+    function canVisitQuestion(index) {
+        return index >= 0 && index < questions.length && SectionTiming.permits(currentTimedSection, index)
+    }
+
+    function visitQuestion(index) {
+        if ((!active || acceptsExamInput()) && canVisitQuestion(index))
+            current = index
+    }
+
+    function advanceSection() {
+        checkSectionClock(aiBackend.monotonicNow(), true)
+    }
+
+    function checkSectionClock(now, manual = false) {
+        const next = SectionTiming.advance(timedSections, sectionState, now - startedAt, manual)
+        if (next === sectionState)
+            return true
+        recordQuestionTime(sectionState.expires && !manual
+            ? Math.max(questionOpenedAt, startedAt + sectionState.expires) : now)
+        questionOpenedAt = now
+        sectionState = next
+        if (next.index >= timedSections.length) {
+            finish()
+        } else {
+            current = timedSections[next.index].start
+            updateExamClocks(now)
+            checkpoint()
+        }
+        return false
+    }
+
     function acceptsExamInput() {
         if (!active)
             return false
-        if (!untimed && aiBackend.monotonicNow() >= deadline) {
+        const now = aiBackend.monotonicNow()
+        if (!untimed && now >= deadline) {
             finish()
             return false
         }
-        return true
+        return checkSectionClock(now)
     }
 
     function checkCurrentAnswer() {
@@ -1259,6 +1315,8 @@ ApplicationWindow {
 
     function updateExamClocks(now) {
         const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000))
+        sectionSeconds = sectionState?.expires > 0
+            ? Math.max(0, Math.ceil((startedAt + sectionState.expires - now) / 1000)) : 0
         testElapsed = untimed ? elapsed : Math.min(duration, elapsed)
         remaining = untimed ? 0 : Math.max(0, Math.ceil((deadline - now) / 1000))
     }
@@ -1500,6 +1558,11 @@ ApplicationWindow {
         return exported
     }
 
+    function submitExam() {
+        if (acceptsExamInput())
+            finish()
+    }
+
     function finish() {
         if (!active)
             return
@@ -1540,7 +1603,7 @@ ApplicationWindow {
         stats.wrongIds = wrong.map(item => item.uid)
         lastMissed = missed
         lastReview = { ids: questions.map(item => item.uid), questions, answers, flags, answerChecks, title: examTitle,
-                       duration, remaining, untimed, marking, timeByQuestion, grades: {} }
+                       duration, remaining, untimed, marking, sectionLimits, timeByQuestion, grades: {} }
         attemptReviews = Object.assign({}, attemptReviews, { [sessionId]: lastReview })
         history = [stats].concat(history)
         const archive = AnswerHistory.record(answerHistory, questions, answers, timeByQuestion, stats, answerId, {}, flags, answerChecks)
@@ -1598,6 +1661,7 @@ ApplicationWindow {
         testElapsed = displayedResult?.seconds || 0
         showScoreSummary = false
         marking = review.marking || defaultMarking
+        sectionLimits = review.sectionLimits || null
         untimed = !!review.untimed
         finished = true
         mode = 2
@@ -1641,7 +1705,7 @@ ApplicationWindow {
         const pool = plan.pool.map(uid => byId.get(uid)).filter(Boolean)
         const items = plan.mixed ? Practice.chooseMixed(pool, plan.count, preferences.simulatorShuffle)
                                  : Practice.choose(pool, plan.count, preferences.simulatorShuffle)
-        begin(items, plan.title, plan.minutes, simulatorUntimed, plan.marking || defaultMarking)
+        begin(items, plan.title, plan.minutes, simulatorUntimed, plan.marking || defaultMarking, false, false, plan.sectionLimits)
     }
 
     function returnToSimulatorStart() {
@@ -1698,7 +1762,7 @@ ApplicationWindow {
             notice = "This mixed set needs an eligible single-answer and multi-select question."
             return
         }
-        begin(items, set.name, set.minutes, practice, set.marking)
+        begin(items, set.name, set.minutes, practice, set.marking, false, false, set.sectionLimits)
     }
 
     Component.onCompleted: {
@@ -1740,13 +1804,13 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Alt+Left"
-        enabled: app.mode === 2 && app.current > 0 && !confirmation.visible
-        onActivated: --app.current
+        enabled: app.mode === 2 && app.canVisitQuestion(app.current - 1) && !confirmation.visible
+        onActivated: app.visitQuestion(app.current - 1)
     }
     Shortcut {
         sequence: "Alt+Right"
-        enabled: app.mode === 2 && app.current + 1 < app.questions.length && !confirmation.visible
-        onActivated: ++app.current
+        enabled: app.mode === 2 && app.canVisitQuestion(app.current + 1) && !confirmation.visible
+        onActivated: app.visitQuestion(app.current + 1)
     }
 
     Timer {
@@ -1782,8 +1846,7 @@ ApplicationWindow {
         running: app.active
         onTriggered: {
             app.updateExamClocks(aiBackend.monotonicNow())
-            if (!app.untimed && app.remaining === 0)
-                app.finish()
+            app.acceptsExamInput()
         }
     }
 
@@ -2655,7 +2718,7 @@ ApplicationWindow {
 
         body: ColumnLayout {
             spacing: 8
-            Copy { Layout.fillWidth: true; text: "Edit one question as JSON. Choice indices start at zero." }
+            Copy { Layout.fillWidth: true; text: "Edit one question as JSON. Choice indices start at zero. Optional negativeMark overrides the set deduction." }
             ScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 225
@@ -2965,6 +3028,8 @@ ApplicationWindow {
             pointsCorrect.text = String(rules.correct)
             pointsWrong.text = String(rules.wrong)
             pointsBlank.text = String(rules.blank)
+            sectionLimitsEditor.text = JSON.stringify(set.sectionLimits || {})
+            sectionLimitsError.text = ""
             open()
         }
 
@@ -2987,6 +3052,10 @@ ApplicationWindow {
             Field { id: pointsWrong; Layout.fillWidth: true; validator: DoubleValidator { bottom: 0; top: 1000; locale: "C" } }
             Copy { text: "Points awarded for an unanswered question" }
             Field { id: pointsBlank; Layout.fillWidth: true; validator: DoubleValidator { bottom: -1000; top: 1000; locale: "C" } }
+            Copy { Layout.fillWidth: true; text: 'Optional section minutes as JSON, for example {"Section A": 10}.' }
+            Field { id: sectionLimitsEditor; Layout.fillWidth: true; Accessible.name: "Section time limits in minutes" }
+            Copy { id: sectionLimitsError; Layout.fillWidth: true; visible: text.length > 0 }
+
         }
 
         footer: ExpressiveActions {
@@ -2997,9 +3066,16 @@ ApplicationWindow {
                 enabled: editSetName.text.trim().length > 0 && editSetMinutes.minutes > 0 && pointsCorrect.acceptableInput
                          && pointsWrong.acceptableInput && pointsBlank.acceptableInput
             onClicked: {
+                let limits
+                try { limits = JSON.parse(sectionLimitsEditor.text.trim() || "{}") } catch (error) {}
+                if (!limits || !SectionTiming.validLimits(limits)) {
+                    sectionLimitsError.text = "Enter section names and limits greater than zero, up to 1440 minutes."
+                    return
+                }
                 const updated = app.savedSets.slice()
                 updated[setEditor.setIndex] = Object.assign({}, updated[setEditor.setIndex], {
                     name: editSetName.text.trim(), minutes: editSetMinutes.minutes,
+                    sectionLimits: Object.keys(limits).length ? limits : undefined,
                     marking: { correct: Number(pointsCorrect.text), wrong: Number(pointsWrong.text), blank: Number(pointsBlank.text) }
                 })
                 if (app.saveSetDraft(updated[setEditor.setIndex]))
@@ -5136,7 +5212,7 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape
         width: 360
         footer: ConfirmationButtons { destructive: false; dialog: confirmation; label: "Submit test" }
-        onAccepted: app.finish()
+        onAccepted: app.submitExam()
         body: Copy {
             text: app.answered === app.questions.length
                   ? "All questions are answered. Submit to see your score."

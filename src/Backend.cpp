@@ -389,7 +389,7 @@ QVariantMap Backend::simulatorPlan(const QVariantList &bank, const QVariantList 
         return QVariantMap{{"sources", sources}, {"title", title}, {"pool", poolIds}, {"count", count},
             {"minutes", minutes > 0 ? minutes : defaultMinutes > 0 ? defaultMinutes : 15},
             {"mixed", mixed}, {"canStart", count > 0 && (!mixed || (count >= 2 && single && multi))},
-            {"untimed", set.value("untimed", false)}, {"marking", set.value("marking")}};
+            {"untimed", set.value("untimed", false)}, {"marking", set.value("marking")}, {"sectionLimits", set.value("sectionLimits")}};
     };
 
     if (source == "bank" || availableSets.contains(source)
@@ -432,6 +432,8 @@ QVariantMap Backend::analytics(const QVariantList &history, bool preview) const
                           .arg(attempt.value("blank").toInt());
         if (const int pending = attempt.value("pending").toInt(); pending > 0)
             detail += QString(" · %1 pending review").arg(pending);
+        if (const double penalty = attempt.value("penalty").toDouble(); penalty > 0)
+            detail += QString(" · %1 deducted").arg(QString::number(penalty, 'g', 8));
         const auto result = QString("%1 / %2").arg(hits).arg(gradable);
         const auto score = attempt.contains("points")
             ? QString("%1 pts · %2").arg(QString::number(attempt.value("points").toDouble(), 'g', 8), result)

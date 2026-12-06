@@ -89,6 +89,7 @@ set(fancy_qml_files
     qml/logic/Import.js
     qml/logic/Practice.js
     qml/logic/SpacedReview.js
+    qml/logic/SectionTiming.js
     qml/logic/AnswerHistory.js
 )
 

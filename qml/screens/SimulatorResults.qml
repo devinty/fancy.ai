@@ -113,7 +113,8 @@ ScrollView {
                             role: "caption"
                             visible: screen.result?.points !== undefined
                             text: visible ? Number(screen.result.points).toLocaleString(Qt.locale(), 'f', 2)
-                                + " / " + Number(screen.result.maxPoints ?? 0).toLocaleString(Qt.locale(), 'f', 2) + " points" : ""
+                                + " / " + Number(screen.result.maxPoints ?? 0).toLocaleString(Qt.locale(), 'f', 2) + " points"
+                                + (screen.result.penalty > 0 ? " · " + screen.result.penalty + " deducted" : "") : ""
                             wrapMode: Text.Wrap
                         }
                         Repeater {

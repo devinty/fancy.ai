@@ -454,6 +454,10 @@ function normalize(source) {
             references: tagList(field(node, "references", "sources", "links")),
             explanation: display(field(node, "explanation", "rationale", "feedback"))
         }
+        const negativeMark = field(node, "negativemark")
+        if (negativeMark !== undefined && negativeMark !== null && String(negativeMark).trim()
+            && Number.isFinite(Number(negativeMark)) && Number(negativeMark) >= 0)
+            details.negativeMark = Number(negativeMark)
         if (prompt && responseType !== "choice") {
             const answer = field(node, "correct", "answer", "correctanswer", "solution")
             const accepted = (Array.isArray(answer) ? answer : [answer]).map(display).filter(Boolean)

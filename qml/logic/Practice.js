@@ -144,6 +144,11 @@ function result(question, selection, grade, checked = false) {
     return matches(selection, question) ? "correct" : "wrong"
 }
 
+function incorrectPenalty(question, marking) {
+    return Number.isFinite(question.negativeMark) && question.negativeMark >= 0
+        ? question.negativeMark : marking?.wrong ?? 0
+}
+
 function summarize(questions, answers, seconds, title, marking, grades = {}, answerChecks = []) {
     marking = marking || { correct: 1, wrong: 0, blank: 0 }
     const groups = new Map()
@@ -152,6 +157,7 @@ function summarize(questions, answers, seconds, title, marking, grades = {}, ans
     let blank = 0
     let pending = 0
     let gradable = 0
+    let penalty = 0
     questions.forEach((item, index) => {
         const state = result(item, answers[index] || [], grades[index], answerChecks[index])
         if (!groups.has(item.section))
@@ -171,13 +177,14 @@ function summarize(questions, answers, seconds, title, marking, grades = {}, ans
             ++correct
         } else if (state === "wrong") {
             ++wrong
+            penalty += incorrectPenalty(item, marking)
         } else {
             ++blank
         }
     })
     const scoredBlank = gradable - correct - wrong
-    const points = correct * marking.correct - wrong * marking.wrong + scoredBlank * marking.blank
+    const points = correct * marking.correct - penalty + scoredBlank * marking.blank
     return { title, correct, wrong, blank, pending, seconds, total: questions.length, gradable,
-             points, maxPoints: gradable * marking.correct, date: Date.now(),
+             points, penalty, maxPoints: gradable * marking.correct, date: Date.now(),
              sections: Array.from(groups.values()).filter(group => group.total) }
 }
