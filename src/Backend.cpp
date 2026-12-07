@@ -19,6 +19,8 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QStringDecoder>
+#include <optional>
 #include <QTemporaryFile>
 #include <QStandardPaths>
 #include <QJsonArray>
@@ -796,6 +798,15 @@ QString failure(QNetworkReply &reply)
 namespace {
 constexpr auto privateFilePermissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
 
+std::optional<QString> decodeFileText(const QByteArray &bytes)
+{
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    const QString text = decoder(bytes);
+    if (decoder.hasError() || text.contains(QChar::Null))
+        return std::nullopt;
+    return text;
+}
+
 bool writeJson(const QString &path, const QString &contents)
 {
     QSaveFile file(path);
@@ -1184,8 +1195,8 @@ QString Backend::readDatabaseFile(const QString &name)
         return {};
     if (name == "library.json" && m_sqlLibrary) {
         const auto payload = ReviewArchive(m_databaseFolder, false).librarySnapshot();
-        if (!payload.isEmpty())
-            return QString::fromUtf8(payload);
+        if (const auto text = decodeFileText(payload); text && !text->isEmpty())
+            return *text;
         protectLibrary();
         emit fileError(tr("Could not read the SQLite library snapshot."));
         return {};
@@ -1198,8 +1209,14 @@ QString Backend::readDatabaseFile(const QString &name)
     if (file.open(QIODevice::ReadOnly)) {
         const auto contents = file.readAll();
         if (file.error() == QFileDevice::NoError && !contents.isEmpty()) {
-            qInfo() << "Read database file" << name << contents.size() << "bytes";
-            return QString::fromUtf8(contents);
+            if (const auto text = decodeFileText(contents)) {
+                qInfo() << "Read database file" << name << contents.size() << "bytes";
+                return *text;
+            }
+            if (name == "library.json")
+                protectLibrary();
+            emit fileError(tr("%1 contains invalid UTF-8 or a null character.").arg(name));
+            return {};
         }
     }
     qWarning() << "Could not read database file" << file.fileName()
@@ -1477,7 +1494,7 @@ namespace {
 QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
 {
     QFile file(url.toLocalFile());
-    if (!url.isLocalFile() || !file.open(QIODevice::ReadOnly)) {
+    if (!url.isLocalFile() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
         error = QObject::tr("Could not open the selected file.");
         return {};
     }
@@ -1495,7 +1512,12 @@ QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
         error = QObject::tr("Could not read the selected file.");
         return {};
     }
-    return QString::fromUtf8(data);
+    const auto text = decodeFileText(data);
+    if (!text) {
+        error = QObject::tr("The selected file must contain valid UTF-8 text without null characters.");
+        return {};
+    }
+    return *text;
 }
 }
 

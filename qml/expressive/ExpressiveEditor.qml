@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 TextArea {
+    textFormat: TextEdit.PlainText
     id: editor
     padding: Theme.spaceMedium
     font.family: Theme.dashboardFont

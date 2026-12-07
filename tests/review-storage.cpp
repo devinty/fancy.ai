@@ -39,6 +39,19 @@ int main(int argc, char **argv)
         return 3;
     legacy.close();
 
+    const auto textUrl = QUrl::fromLocalFile(directory.filePath("encoding-fixture.txt"));
+    const auto writeText = [&](const QByteArray &data) {
+        QFile file(textUrl.toLocalFile());
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    };
+    const auto validUtf8 = QByteArray::fromHex("efbbbf636166c3a920f09f8c8d");
+    if (!writeText(validUtf8) || backend.readFile(textUrl) != QString::fromUtf8("café 🌍"))
+        return 20;
+    for (const auto &invalid : {QByteArray::fromHex("61c328"), QByteArray::fromHex("61e282"), QByteArray::fromHex("610062")}) {
+        if (!writeText(invalid) || !backend.readFile(textUrl).isEmpty())
+            return 21;
+    }
+
     const auto digest = [](const QString &json) { return QJsonDocument::fromJson(json.toUtf8()).object(); };
     const auto migrated = backend.loadLibrary();
     const auto reference = digest(migrated).value("attemptReviews").toObject().value("attempt").toString();

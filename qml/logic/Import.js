@@ -11,10 +11,14 @@ function field(object, ...names) {
 }
 
 function display(value) {
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
-        return String(value).trim()
-    if (value && typeof value === "object" && !Array.isArray(value))
-        return display(field(value, "text", "value", "label", "title", "answer", "content", "html"))
+    // Metadata can be wrapped in objects, but deeply nested wrappers are malformed.
+    for (let depth = 0; depth < 32; ++depth) {
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+            return String(value).trim()
+        if (!value || typeof value !== "object" || Array.isArray(value))
+            break
+        value = field(value, "text", "value", "label", "title", "answer", "content", "html")
+    }
     return ""
 }
 
@@ -409,6 +413,9 @@ function checkSuggestion(question, data, missing, verifyExisting = true, tagInde
 }
 
 function normalize(source) {
+    const invalid = error => ({ questions: [], skipped: 0, unkeyed: 0, error })
+    if (typeof source !== "string" || source.includes("\u0000"))
+        return invalid("The input must be text without null characters.")
     const clean = source.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
     let root
     try {
@@ -426,9 +433,11 @@ function normalize(source) {
     const questions = []
     let skipped = 0
     let unkeyed = 0
-    const pending = [{ node: root, section: "Imported questions", scenario: "", exam: "" }]
+    const pending = [{ node: root, section: "Imported questions", scenario: "", exam: "", depth: 0 }]
     while (pending.length) {
-        const { node, section, scenario, exam } = pending.pop()
+        const { node, section, scenario, exam, depth } = pending.pop()
+        if (depth > 128)
+            return invalid("The question file contains more than 128 nested levels.")
         if (!node || typeof node !== "object") {
             ++skipped
             continue
@@ -508,7 +517,7 @@ function normalize(source) {
         if (!children.length && !Array.isArray(node))
             ++skipped
         for (let i = children.length - 1; i >= 0; --i)
-            pending.push({ node: children[i], section: group, scenario: context, exam: examName })
+            pending.push({ node: children[i], section: group, scenario: context, exam: examName, depth: depth + 1 })
     }
     return { questions, skipped, unkeyed, error: questions.length ? "" : "No supported questions found." }
 }

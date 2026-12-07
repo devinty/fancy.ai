@@ -123,6 +123,15 @@ int main(int argc, char **argv)
         }] }));
         assert(imported.questions.length === 1 && imported.questions[0].correct.join(",") === "0,2",
             "The documented import format did not normalize correctly");
+        assert(QuestionImport.normalize(null).error && QuestionImport.normalize("test\u0000").error,
+            "Invalid source text was accepted");
+        let nested = {prompt: "Synthetic", choices: ["Yes", "No"], correct: [0]};
+        for (let index = 0; index < 130; ++index) nested = [nested];
+        assert(QuestionImport.normalize(JSON.stringify(nested)).error.includes("nested"),
+            "Excessively nested input was accepted");
+        const literal = QuestionImport.normalize(JSON.stringify({prompt: "<b>π & 漢字</b>", choices: ["a", "b"], correct: [0]}));
+        assert(literal.questions[0]?.prompt === "<b>π & 漢字</b>", "Unicode or literal markup was altered");
+
         const normalize = value => QuestionImport.normalize(JSON.stringify(value));
         const sample = { prompt: "Pick a color", choices: ["Red", "Blue"], uid: "color", type: "choice" };
         assert(!normalize(Object.assign({}, sample, {choices: ["Red", "Red"], answer: "Red"})).questions[0].correct.length,
