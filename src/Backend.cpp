@@ -794,11 +794,14 @@ QString failure(QNetworkReply &reply)
 }
 
 namespace {
+constexpr auto privateFilePermissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+
 bool writeJson(const QString &path, const QString &contents)
 {
     QSaveFile file(path);
     const auto bytes = contents.toUtf8();
-    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
+    if (file.open(QIODevice::WriteOnly) && file.setPermissions(privateFilePermissions)
+        && file.write(bytes) == bytes.size() && file.commit())
         return true;
     qWarning() << "Could not write" << path << file.errorString();
     return false;
@@ -812,14 +815,15 @@ public:
     explicit ReviewArchive(const QString &folder, bool writing)
     {
         sqlite3 *database = nullptr;
-        const auto path = QDir(folder).filePath("reviews.sqlite3").toUtf8();
+        const auto filePath = QDir(folder).filePath("reviews.sqlite3");
+        const auto path = filePath.toUtf8();
         const int flags = writing ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY;
         const int status = sqlite3_open_v2(path.constData(), &database, flags, nullptr);
         db.reset(database);
         if (status == SQLITE_OK)
             sqlite3_busy_timeout(db.get(), 250);
-        if (status != SQLITE_OK || (writing && !exec(
-            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID")))
+        if (status != SQLITE_OK || (writing && (!QFile::setPermissions(filePath, privateFilePermissions) || !exec(
+            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID"))))
             db.reset();
     }
 
@@ -1331,7 +1335,7 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const Q
     }
     const auto path = QDir(m_databaseFolder).filePath("library.json");
     if (preserveLegacy && needsArchive && !m_sqlLibrary && !QFile::exists(path + ".pre-review-migration")
-        && !QFile::copy(path, path + ".pre-review-migration"))
+        && !writeJson(path + ".pre-review-migration", contents))
         return false;
     if (reviews.contains(latestId))
         data.remove("lastReview");

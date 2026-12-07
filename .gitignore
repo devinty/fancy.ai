@@ -26,6 +26,7 @@ compile_commands.json
 *.deb
 *.rpm
 *.log
+*.log.[0-9]*
 *.tmp
 __pycache__/
 core
@@ -38,6 +39,7 @@ core.*
 /private/
 /exports/
 /backups/
+/.system-snapshots/
 *.json
 *.json.*
 *.ndjson
@@ -46,6 +48,7 @@ core.*
 *.sqlite*
 *.db
 *.db-*
+*.db.*
 *.conf
 *.ini
 

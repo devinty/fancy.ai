@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QEventLoop>
 #include <QTimer>
 #include <QJsonDocument>
@@ -44,6 +45,16 @@ int main(int argc, char **argv)
     QFile rollback(path + ".pre-review-migration");
     if (reference.isEmpty() || !rollback.open(QIODevice::ReadOnly) || rollback.readAll() != bytes)
         return 4;
+    const auto publicPermissions = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+        | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+    for (const auto &name : {"library.json", "library.json.pre-review-migration", "reviews.sqlite3"}) {
+        if (QFileInfo(directory.filePath(name)).permissions() & publicPermissions)
+            return 18;
+    }
+    const auto privateExport = QUrl::fromLocalFile(directory.filePath("synthetic-backup.json"));
+    if (!backend.exportFile(privateExport, "{}") || QFileInfo(privateExport.toLocalFile()).permissions() & publicPermissions)
+        return 19;
+
     if (digest(backend.loadReview(reference)) != review || digest(backend.expandReviews(migrated)) != original)
         return 5;
 
