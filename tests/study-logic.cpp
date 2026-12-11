@@ -100,6 +100,14 @@ int main(int argc, char **argv)
             "Imported domain did not populate the section field");
     )JS";
     const auto setAllocation = R"JS(
+        const nested = QuestionImport.normalize(JSON.stringify({
+            domain: "Domain 2", modules: [{module: "Module 10", questions: [
+                {prompt: "Keep this wording", choices: ["A", "B"], correct: 1, explanation: "Keep this explanation"}
+            ]}]
+        })).questions[0];
+        assert(nested.section === "Domain 2" && nested.topic === "Module 10" && nested.correct[0] === 1
+            && nested.prompt === "Keep this wording" && nested.explanation === "Keep this explanation",
+            "Nested module fields were not mapped without changing question content");
         const answer = "Encryption at rest";
         const question = (index, section, topic, prompt, answers = [answer]) => ({
             index, section, topic, prompt, scenario: "", exam: "CLF-C02",
@@ -114,9 +122,22 @@ int main(int argc, char **argv)
             question(5, "Billing, Pricing, and Support", "Cost", "How can a user monitor monthly budget limits?", ["AWS Budgets"])
         ];
         const duplicates = Allocation.similarityKeys(pool);
-        assert(duplicates.get(pool[0]) === duplicates.get(pool[1]), "Paraphrased answers and stems did not match");
+        assert(duplicates.get(pool[1]) === pool[0], "Paraphrased answers and stems did not match");
         assert(duplicates.get(pool[1]) !== duplicates.get(pool[2]), "Unrelated questions with the same answer were grouped");
-        assert(duplicates.get(pool[3]) !== duplicates.get(pool[4]), "A shared service name alone caused exclusion");
+        assert(!duplicates.has(pool[4]), "A shared service name alone caused exclusion");
+        const directional = [
+            question(0, "Network", "Routing", "Which policy permits traffic from subnet alpha to subnet beta?", ["ACL"]),
+            question(1, "Network", "Routing", "Which policy permits traffic from subnet beta to subnet alpha?", ["ACL"]),
+            question(2, "Network", "Routing", "Which rule permits traffic from subnet alpha to subnet beta?", ["ACL"])
+        ];
+        const directionKeys = Allocation.similarityKeys(directional);
+        assert(!directionKeys.has(directional[1]) && directionKeys.get(directional[2]) === directional[0],
+            "Similarity conflated opposite routes or missed an equivalent question");
+        const numeric = [
+            question(0, "Capacity", "Ratios", "Which control ensures the capacity ratio of 4 to 9?", ["Capacity control"]),
+            question(1, "Capacity", "Ratios", "Which control ensures the capacity ratio of 9 to 4?", ["Capacity control"])
+        ];
+        assert(Allocation.similarityKeys(numeric).size === 0, "Similarity conflated reversed numeric inputs");
         const settings = {mode: 0, exam: "CLF-C02", domainQuotas: {}, moduleQuotas: {}, count: 6,
             useAll: true, mixed: false, seed: 42, bankOrder: true, order: "default", allowSimilar: false};
         const calculate = overrides => Allocation.calculate(pool, Object.assign({}, settings, overrides), duplicates);
@@ -142,7 +163,43 @@ int main(int argc, char **argv)
             "Domain quotas did not preserve the mixed-answer requirement");
         const reversed = Object.assign({}, multi, {index: 6, answers: multi.answers.slice().reverse()});
         const multiKeys = Allocation.similarityKeys([multi, reversed]);
-        assert(multiKeys.get(multi) === multiKeys.get(reversed), "Equivalent multi-select answers depended on option order");
+        assert(multiKeys.get(reversed) === multi, "Equivalent multi-select answers depended on option order");
+        const numberedPool = ["Module 10", "Module 2", "Module 1"].map((topic, index) =>
+            question(index, "Domain 1", topic, "Fixture " + index, [String(index)]));
+        const numbered = Allocation.calculate(numberedPool, Object.assign({}, settings, {allowSimilar: true}),
+            new Map());
+        assert(numbered.domains[0].modules.map(module => module.name).join() === "Module 1,Module 2,Module 10",
+            "Numbered modules used alphabetical order");
+        // Compare the allocator with an exhaustive feasibility check on small,
+        // deterministic pools with shared keys across parent groups.
+        for (let fixture = 1; fixture <= 96; ++fixture) {
+            let state = fixture;
+            function next(limit) {
+                state = state * 16807 % 2147483647;
+                return state % limit;
+            }
+            const generated = Array.from({length: 8}, (_, index) => Object.assign(
+                question(index, "Domain " + next(3), "Shared module", "Fixture " + index),
+                {answerKind: next(2) + 1, duplicateKey: next(6)}));
+            const keys = new Map(generated.map(item => [item, item.duplicateKey + 1]));
+            const quotas = {"Domain 0": next(3), "Domain 1": next(3), "Domain 2": next(3)};
+            const count = Object.values(quotas).reduce((a, b) => a + b, 0);
+            const mixed = !!next(2);
+            const canFill = Array.from({length: 256}, (_, mask) => mask).some(mask => {
+                const picks = generated.filter((_, index) => mask & (1 << index));
+                return picks.length === count && new Set(picks.map(item => item.duplicateKey)).size === count
+                    && Object.keys(quotas).every(domain => picks.filter(item => item.section === domain).length === quotas[domain])
+                    && (!mixed || (picks.some(item => item.answerKind === 1) && picks.some(item => item.answerKind === 2)));
+            });
+            const original = JSON.stringify(generated);
+            const result = Allocation.calculate(generated, Object.assign({}, settings, {mode: 2,
+                useAll: false, mixed, domainQuotas: quotas, seed: fixture}), keys);
+            const selected = result.indices.map(index => generated[index]);
+            assert((result.selected === count && (!mixed || (result.single && result.multi)) ? true : false) === canFill,
+                "Allocation feasibility disagreed with exhaustive search for fixture " + fixture);
+            assert(Object.keys(quotas).every(domain => selected.filter(item => item.section === domain).length <= quotas[domain])
+                && JSON.stringify(generated) === original, "Allocation exceeded a quota or mutated the input bank");
+        }
         const guide = Allocation.blueprintFor("AWS Certified Cloud Practitioner (CLF-C02)");
         const quotas = Allocation.blueprintQuotas(guide, 11);
         assert(Object.values(quotas).reduce((sum, count) => sum + count, 0) === 11
