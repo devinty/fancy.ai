@@ -128,7 +128,7 @@ private:
     bool m_sqlLibrary = false;
     bool m_libraryReadOnly = false;
     QVariantMap m_savedReviewReferences;
-    bool writeLibrary(const QString &contents, bool preserveLegacy = false, const QByteArray &bulkAudit = {});
+    bool writeLibrary(const QString &contents, bool preserveLegacy = false, const QByteArray &bulkAudit = {}, bool restoring = false);
     void updateSetsClocks();
     QTimer setsClock;
     double m_setsExamDeadline = 0;

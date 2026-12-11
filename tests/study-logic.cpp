@@ -95,6 +95,10 @@ int main(int argc, char **argv)
         assert(SectionTiming.start(SectionTiming.plan([choice], null).sections) === null, "Legacy timer changed");
 
 
+        const csv = QuestionImport.normalize("prompt,type,correct,answer\nCapital of France?,fill,,Paris");
+        assert(csv.unkeyed === 0 && csv.questions[0].correct[0] === "Paris",
+            "An empty CSV cell masked the populated answer field");
+
         assert(QuestionImport.normalize(JSON.stringify({domain: "Storage", prompt: "Choose a color",
             options: ["A", "B"], correct: 0})).questions[0].section === "Storage",
             "Imported domain did not populate the section field");

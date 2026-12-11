@@ -260,9 +260,7 @@ ApplicationWindow {
     property int dueStudyCount: 0
 
     function refreshDueStudy() {
-        const tomorrow = new Date()
-        tomorrow.setHours(24, 0, 0, 0)
-        dueStudyCount = aiBackend.dueStudyReview(tomorrow.getTime()).count || 0
+        dueStudyCount = aiBackend.dueStudyReview(Date.now() + 1).count || 0
     }
 
     function librarySnapshot() {
@@ -715,6 +713,7 @@ ApplicationWindow {
                     || !["annotations", "mastered", "masteryRevisions"].every(field => data[field] === undefined
                         || (data[field] && typeof data[field] === "object" && !Array.isArray(data[field])))
                     || !validStoredReview(data.lastReview, false) || !validStoredReview(data.unfinishedAttempt, true)
+                    || (data.reviewQueue !== undefined && !Array.isArray(data.reviewQueue))
                     || !validPlan(data.plannedTest)
                     || (data.answerHistory !== undefined && !AnswerHistory.valid(data.answerHistory))
                     || (data.attemptReviews !== undefined && (!data.attemptReviews || Array.isArray(data.attemptReviews)
@@ -740,6 +739,7 @@ ApplicationWindow {
         data.pendingAnswerHistory = backup.answerHistory || AnswerHistory.migrate(backup.bank, backup.lastReview,
             backup.lastResult?.sessionId, backup.lastWrong || [], backup.history, backup.mastered || {}, masteryId, answerId,
             question => backup.masteryRevisions?.[answerId(question)] ?? backup.masteryRevisions?.[masteryId(question)] ?? 0, backup.attemptReviews)
+        data.reviewQueue = backup.reviewQueue
         data.plannedTest = backup.plannedTest || null
         data.pendingRestoredCheckpoint = backup.unfinishedAttempt || null
         if (!aiBackend.restoreLibrary(JSON.stringify(data))) {

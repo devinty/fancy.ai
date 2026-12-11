@@ -135,6 +135,8 @@ function csvRecords(source) {
         const record = Object.create(null)
         names.forEach((name, index) => {
             let cell = fields[index]
+            if (!cell.trim())
+                return
             if (structuredFields.includes(name)) {
                 try { cell = JSON.parse(cell) } catch (error) { /* Keep plain text fields. */ }
             }
