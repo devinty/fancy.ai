@@ -8,6 +8,7 @@ ExpressivePopover {
     required property var options
     required property var selection
     property bool multiple: true
+    property var displayOption: value => value
     signal picked(string value)
     signal cleared()
 
@@ -36,14 +37,22 @@ ExpressivePopover {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: picker.options.filter(value => value.toLowerCase().includes(search.text.trim().toLowerCase()))
+            model: picker.options.filter(value => picker.displayOption(value).toLowerCase().includes(search.text.trim().toLowerCase()))
             ScrollBar.vertical: ScrollBar {}
+            Keys.onUpPressed: event => {
+                if (currentIndex === 0) {
+                    search.forceActiveFocus(Qt.TabFocusReason)
+                    event.accepted = true
+                } else
+                    event.accepted = false
+            }
             Keys.onReturnPressed: if (currentItem) currentItem.clicked()
             Keys.onEnterPressed: if (currentItem) currentItem.clicked()
             delegate: ExpressiveCheck {
                 required property string modelData
                 width: optionsList.width
-                text: modelData
+                text: picker.displayOption(modelData)
+                wrapLabel: true
                 checked: picker.selection.includes(modelData)
                 highlighted: optionsList.activeFocus && ListView.isCurrentItem
                 onClicked: {
