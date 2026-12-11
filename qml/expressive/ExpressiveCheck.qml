@@ -3,7 +3,8 @@ import QtQuick.Controls
 
 CheckDelegate {
     id: check
-    implicitHeight: Mui.menuRow
+    property bool wrapLabel: false
+    implicitHeight: Math.max(Mui.menuRow, implicitContentHeight + topPadding + bottomPadding)
     hoverEnabled: true
     font.family: Theme.dashboardFont
     font.pixelSize: Theme.typeSize.label
@@ -12,7 +13,8 @@ CheckDelegate {
         role: "label"
         rightPadding: check.indicator.width + Theme.spaceSmall
         verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+        wrapMode: check.wrapLabel ? Text.Wrap : Text.NoWrap
+        elide: check.wrapLabel ? Text.ElideNone : Text.ElideRight
         opacity: check.enabled ? 1 : Mui.disabledOpacity
     }
     indicator: ExpressiveChoiceIndicator {
