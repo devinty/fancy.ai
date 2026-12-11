@@ -19,6 +19,8 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QStringDecoder>
+#include <optional>
 #include <QTemporaryFile>
 #include <QStandardPaths>
 #include <QJsonArray>
@@ -799,14 +801,30 @@ QString failure(QNetworkReply &reply)
 }
 
 namespace {
-bool writeJson(const QString &path, const QString &contents)
+constexpr auto privateFilePermissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+
+std::optional<QString> decodeFileText(const QByteArray &bytes)
+{
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    const QString text = decoder(bytes);
+    if (decoder.hasError() || text.contains(QChar::Null))
+        return std::nullopt;
+    return text;
+}
+
+bool writePrivateFile(const QString &path, const QByteArray &bytes)
 {
     QSaveFile file(path);
-    const auto bytes = contents.toUtf8();
-    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
+    if (file.open(QIODevice::WriteOnly) && file.setPermissions(privateFilePermissions)
+        && file.write(bytes) == bytes.size() && file.commit())
         return true;
     qWarning() << "Could not write" << path << file.errorString();
     return false;
+}
+
+bool writeJson(const QString &path, const QString &contents)
+{
+    return writePrivateFile(path, contents.toUtf8());
 }
 
 // Reference keys are immutable. Commit SQLite first and publish references with
@@ -817,14 +835,18 @@ public:
     explicit ReviewArchive(const QString &folder, bool writing)
     {
         sqlite3 *database = nullptr;
-        const auto path = QDir(folder).filePath("reviews.sqlite3").toUtf8();
+        const auto filePath = QDir(folder).filePath("reviews.sqlite3");
+        const QFileInfo fileInfo(filePath);
+        if (fileInfo.exists() && !fileInfo.isFile())
+            return;
+        const auto path = filePath.toUtf8();
         const int flags = writing ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY;
         const int status = sqlite3_open_v2(path.constData(), &database, flags, nullptr);
         db.reset(database);
         if (status == SQLITE_OK)
             sqlite3_busy_timeout(db.get(), 250);
-        if (status != SQLITE_OK || (writing && !exec(
-            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID")))
+        if (status != SQLITE_OK || (writing && (!QFile::setPermissions(filePath, privateFilePermissions) || !exec(
+            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID"))))
             db.reset();
     }
 
@@ -1170,9 +1192,14 @@ QString Backend::openDatabaseFolder(const QString &folder)
     m_databaseLock = std::move(lock);
     m_databaseFolder = directory.path();
     if (queueCreated || !QFileInfo::exists(directory.filePath("dashboard-cache.json"))) {
-        const auto library = QJsonDocument::fromJson(readDatabaseFile("library.json").toUtf8());
-        if (library.isObject() && !ReviewArchive(m_databaseFolder, true).syncQueue(library.object()))
-            qWarning() << "Could not initialize the review queue";
+        const auto contents = readDatabaseFile("library.json");
+        if (!contents.isEmpty()) {
+            const auto library = QJsonDocument::fromJson(contents.toUtf8());
+            if (!library.isObject() || !library.object().value("bank").isArray())
+                protectLibrary();
+            else if (!ReviewArchive(m_databaseFolder, true).syncQueue(library.object()))
+                qWarning() << "Could not initialize the review queue";
+        }
     }
     qInfo() << "Opened database folder" << m_databaseFolder;
     emit databaseFolderChanged();
@@ -1185,8 +1212,8 @@ QString Backend::readDatabaseFile(const QString &name)
         return {};
     if (name == "library.json" && m_sqlLibrary) {
         const auto payload = ReviewArchive(m_databaseFolder, false).librarySnapshot();
-        if (!payload.isEmpty())
-            return QString::fromUtf8(payload);
+        if (const auto text = decodeFileText(payload); text && !text->isEmpty())
+            return *text;
         protectLibrary();
         emit fileError(tr("Could not read the SQLite library snapshot."));
         return {};
@@ -1196,11 +1223,17 @@ QString Backend::readDatabaseFile(const QString &name)
         qDebug() << "No saved database file" << name;
         return {};
     }
-    if (file.open(QIODevice::ReadOnly)) {
+    if (QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly)) {
         const auto contents = file.readAll();
         if (file.error() == QFileDevice::NoError && !contents.isEmpty()) {
-            qInfo() << "Read database file" << name << contents.size() << "bytes";
-            return QString::fromUtf8(contents);
+            if (const auto text = decodeFileText(contents)) {
+                qInfo() << "Read database file" << name << contents.size() << "bytes";
+                return *text;
+            }
+            if (name == "library.json")
+                protectLibrary();
+            emit fileError(tr("%1 contains invalid UTF-8 or a null character.").arg(name));
+            return {};
         }
     }
     qWarning() << "Could not read database file" << file.fileName()
@@ -1257,10 +1290,15 @@ void Backend::saveDashboardSnapshot(const QVariantMap &snapshot) const
 QString Backend::loadLibrary()
 {
     const auto contents = readDatabaseFile("library.json");
-    const auto document = QJsonDocument::fromJson(contents.toUtf8());
-    if (!document.isObject())
+    if (contents.isEmpty())
         return contents;
+    const auto document = QJsonDocument::fromJson(contents.toUtf8());
     const auto data = document.object();
+    if (!document.isObject() || !data.value("bank").isArray()) {
+        protectLibrary();
+        emit fileError(tr("The library snapshot is invalid. Restore a backup to resume saving."));
+        return contents;
+    }
     if (!ReviewArchive(m_databaseFolder, true).syncQueue(data))
         qWarning() << "Could not reconcile the review queue";
     const auto reviews = data.value("attemptReviews").toObject();
@@ -1304,10 +1342,10 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const Q
 {
     if (m_databaseFolder.isEmpty())
         return false;
-    auto document = QJsonDocument::fromJson(contents.toUtf8());
-    if (!document.isObject())
-        return false;
+    const auto document = QJsonDocument::fromJson(contents.toUtf8());
     auto data = document.object();
+    if (contents.contains(QChar::Null) || !document.isObject() || !data.value("bank").isArray())
+        return false;
     auto reviews = data.value("attemptReviews").toObject();
     const auto latestId = data.value("lastResult").toObject().value("sessionId").toString();
     if (!latestId.isEmpty() && !reviews.contains(latestId) && data.value("lastReview").isObject())
@@ -1335,9 +1373,22 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const Q
             return false;
     }
     const auto path = QDir(m_databaseFolder).filePath("library.json");
-    if (preserveLegacy && needsArchive && !m_sqlLibrary && !QFile::exists(path + ".pre-review-migration")
-        && !QFile::copy(path, path + ".pre-review-migration"))
-        return false;
+    if (preserveLegacy && needsArchive && !m_sqlLibrary) {
+        const QFileInfo rollback(path + ".pre-review-migration");
+        if (rollback.exists()) {
+            if (!rollback.isFile())
+                return false;
+        } else {
+            QFile legacy(path);
+            if (!QFileInfo(legacy).isFile() || !legacy.open(QIODevice::ReadOnly))
+                return false;
+            const auto bytes = legacy.readAll();
+            const auto original = decodeFileText(bytes);
+            if (legacy.error() != QFileDevice::NoError || !original || *original != contents
+                || !writePrivateFile(rollback.filePath(), bytes))
+                return false;
+        }
+    }
     if (reviews.contains(latestId))
         data.remove("lastReview");
     data.insert("attemptReviews", reviews);
@@ -1478,7 +1529,7 @@ namespace {
 QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
 {
     QFile file(url.toLocalFile());
-    if (!url.isLocalFile() || !file.open(QIODevice::ReadOnly)) {
+    if (!url.isLocalFile() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
         error = QObject::tr("Could not open the selected file.");
         return {};
     }
@@ -1496,7 +1547,12 @@ QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
         error = QObject::tr("Could not read the selected file.");
         return {};
     }
-    return QString::fromUtf8(data);
+    const auto text = decodeFileText(data);
+    if (!text) {
+        error = QObject::tr("The selected file must contain valid UTF-8 text without null characters.");
+        return {};
+    }
+    return *text;
 }
 }
 
