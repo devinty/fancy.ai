@@ -19,8 +19,6 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
-#include <QStringDecoder>
-#include <optional>
 #include <QTemporaryFile>
 #include <QStandardPaths>
 #include <QJsonArray>
@@ -204,17 +202,17 @@ QVariantMap Backend::dashboardStats(const QVariantList &history, const QVariantL
 
     const QSet<QString> mastered(masteredUids.begin(), masteredUids.end());
     struct Topic { QString name; int mastered = 0; int total = 0; };
-    QMap<QString, Topic> grouped;
+    QMap<QPair<QString, QString>, Topic> grouped;
     for (const auto &entry : bank) {
         const auto question = entry.toMap();
-        auto subject = question.value("topic").toString().trimmed();
-        if (subject.isEmpty())
-            subject = question.value("section").toString().trimmed();
-        if (subject.isEmpty() || subject.compare("Imported questions", Qt::CaseInsensitive) == 0)
+        const auto domain = question.value("section").toString().trimmed();
+        const auto module = question.value("topic").toString().trimmed();
+        if (module.isEmpty() && (domain.isEmpty() || domain == "Imported questions"))
             continue;
-        auto &topic = grouped[subject.toCaseFolded()];
+        auto &topic = grouped[{domain, module}];
         if (topic.name.isEmpty())
-            topic.name = subject;
+            topic.name = (domain.isEmpty() || domain == "Imported questions" ? QStringLiteral("Unassigned domain") : domain)
+                + QStringLiteral(" › ") + (module.isEmpty() ? QStringLiteral("Unassigned module") : module);
         ++topic.total;
         if (mastered.contains(question.value("uid").toString()))
             ++topic.mastered;
@@ -500,6 +498,8 @@ static QVariantMap filterBank(const QVariantList &questions, const QVariantMap &
             metadata.append({field, desired});
     }
     const auto tag = filters.value("tag").toString();
+    const bool hasModule = filters.value("hasModule").toBool();
+    const auto moduleDomain = filters.value("moduleDomain").toString();
     const QStringList searchFields{"prompt", "scenario", "topic", "section", "exam", "sourceId", "difficulty"};
     auto hasValue = [](const QVariantList &values, const QString &value) {
         return std::any_of(values.begin(), values.end(), [&](const QVariant &entry) {
@@ -528,7 +528,8 @@ static QVariantMap filterBank(const QVariantList &questions, const QVariantMap &
         const bool mismatch = std::any_of(metadata.cbegin(), metadata.cend(), [&](const auto &field) {
             return question.value(field.first).toString().compare(field.second, Qt::CaseInsensitive) != 0;
         });
-        if (mismatch)
+        if (mismatch || (hasModule && (question.value("section").toString() != moduleDomain
+                                      || question.value("topic").toString() != filters.value("topic").toString())))
             continue;
         const auto tags = tag.isEmpty() && query.isEmpty() ? QVariantList{} : question.value("tags").toList();
         if (!tag.isEmpty() && !hasValue(tags, tag))
@@ -638,15 +639,14 @@ QVariantMap Backend::setsDashboard(const QVariantList &history, const QVariantLi
         };
     }
 
-    QMap<QString, int> topicCounts;
+    QMap<QPair<QString, QString>, int> topicCounts;
     QMap<QString, int> difficulties;
     for (const auto &item : bank) {
         const auto question = item.toMap();
-        auto topic = question.value("topic").toString().trimmed();
-        if (topic.isEmpty())
-            topic = question.value("section").toString().trimmed();
-        if (!topic.isEmpty() && topic.compare("Imported questions", Qt::CaseInsensitive) != 0)
-            ++topicCounts[topic];
+        const auto domain = question.value("section").toString().trimmed();
+        const auto module = question.value("topic").toString().trimmed();
+        if (!module.isEmpty())
+            ++topicCounts[{domain, module}];
         ++difficulties[question.value("difficulty").toString().trimmed().toLower()];
     }
     auto topics = topicCounts.keys();
@@ -659,10 +659,13 @@ QVariantMap Backend::setsDashboard(const QVariantList &history, const QVariantLi
     for (qsizetype i = 0; i < qMin<qsizetype>(4, topics.size()); ++i) {
         const int count = topicCounts.value(topics[i]);
         remaining -= count;
-        distribution.append(QVariantMap{{"label", topics[i]}, {"percent", scorePercent(count, bank.size())}});
+        const auto &[domain, module] = topics[i];
+        const auto parent = domain.isEmpty() || domain == "Imported questions" ? QStringLiteral("Unassigned domain") : domain;
+        distribution.append(QVariantMap{{"label", module}, {"domain", parent}, {"detail", parent + QStringLiteral(" › ") + module},
+                                       {"count", count}, {"percent", scorePercent(count, bank.size())}});
     }
     if (remaining)
-        distribution.append(QVariantMap{{"label", "Other / unclassified"}, {"percent", scorePercent(remaining, bank.size())}});
+        distribution.append(QVariantMap{{"label", "Other / unassigned"}, {"count", remaining}, {"percent", scorePercent(remaining, bank.size())}});
     QVariantList difficulty;
     for (const auto &level : {QStringLiteral("Very Easy"), QStringLiteral("Easy"), QStringLiteral("Medium"), QStringLiteral("Hard"), QStringLiteral("Very Hard")}) {
         difficulty.append(QVariantMap{{"label", level}, {"percent", scorePercent(difficulties.take(level.toLower()), bank.size())}});
@@ -796,23 +799,11 @@ QString failure(QNetworkReply &reply)
 }
 
 namespace {
-constexpr auto privateFilePermissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
-
-std::optional<QString> decodeFileText(const QByteArray &bytes)
-{
-    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
-    const QString text = decoder(bytes);
-    if (decoder.hasError() || text.contains(QChar::Null))
-        return std::nullopt;
-    return text;
-}
-
 bool writeJson(const QString &path, const QString &contents)
 {
     QSaveFile file(path);
     const auto bytes = contents.toUtf8();
-    if (file.open(QIODevice::WriteOnly) && file.setPermissions(privateFilePermissions)
-        && file.write(bytes) == bytes.size() && file.commit())
+    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
         return true;
     qWarning() << "Could not write" << path << file.errorString();
     return false;
@@ -826,15 +817,14 @@ public:
     explicit ReviewArchive(const QString &folder, bool writing)
     {
         sqlite3 *database = nullptr;
-        const auto filePath = QDir(folder).filePath("reviews.sqlite3");
-        const auto path = filePath.toUtf8();
+        const auto path = QDir(folder).filePath("reviews.sqlite3").toUtf8();
         const int flags = writing ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY;
         const int status = sqlite3_open_v2(path.constData(), &database, flags, nullptr);
         db.reset(database);
         if (status == SQLITE_OK)
             sqlite3_busy_timeout(db.get(), 250);
-        if (status != SQLITE_OK || (writing && (!QFile::setPermissions(filePath, privateFilePermissions) || !exec(
-            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID"))))
+        if (status != SQLITE_OK || (writing && !exec(
+            "CREATE TABLE IF NOT EXISTS reviews (ref TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID")))
             db.reset();
     }
 
@@ -1195,8 +1185,8 @@ QString Backend::readDatabaseFile(const QString &name)
         return {};
     if (name == "library.json" && m_sqlLibrary) {
         const auto payload = ReviewArchive(m_databaseFolder, false).librarySnapshot();
-        if (const auto text = decodeFileText(payload); text && !text->isEmpty())
-            return *text;
+        if (!payload.isEmpty())
+            return QString::fromUtf8(payload);
         protectLibrary();
         emit fileError(tr("Could not read the SQLite library snapshot."));
         return {};
@@ -1209,14 +1199,8 @@ QString Backend::readDatabaseFile(const QString &name)
     if (file.open(QIODevice::ReadOnly)) {
         const auto contents = file.readAll();
         if (file.error() == QFileDevice::NoError && !contents.isEmpty()) {
-            if (const auto text = decodeFileText(contents)) {
-                qInfo() << "Read database file" << name << contents.size() << "bytes";
-                return *text;
-            }
-            if (name == "library.json")
-                protectLibrary();
-            emit fileError(tr("%1 contains invalid UTF-8 or a null character.").arg(name));
-            return {};
+            qInfo() << "Read database file" << name << contents.size() << "bytes";
+            return QString::fromUtf8(contents);
         }
     }
     qWarning() << "Could not read database file" << file.fileName()
@@ -1352,7 +1336,7 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const Q
     }
     const auto path = QDir(m_databaseFolder).filePath("library.json");
     if (preserveLegacy && needsArchive && !m_sqlLibrary && !QFile::exists(path + ".pre-review-migration")
-        && !writeJson(path + ".pre-review-migration", contents))
+        && !QFile::copy(path, path + ".pre-review-migration"))
         return false;
     if (reviews.contains(latestId))
         data.remove("lastReview");
@@ -1494,7 +1478,7 @@ namespace {
 QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
 {
     QFile file(url.toLocalFile());
-    if (!url.isLocalFile() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
+    if (!url.isLocalFile() || !file.open(QIODevice::ReadOnly)) {
         error = QObject::tr("Could not open the selected file.");
         return {};
     }
@@ -1512,12 +1496,7 @@ QString readBoundedFile(const QUrl &url, qint64 limit, QString &error)
         error = QObject::tr("Could not read the selected file.");
         return {};
     }
-    const auto text = decodeFileText(data);
-    if (!text) {
-        error = QObject::tr("The selected file must contain valid UTF-8 text without null characters.");
-        return {};
-    }
-    return *text;
+    return QString::fromUtf8(data);
 }
 }
 
