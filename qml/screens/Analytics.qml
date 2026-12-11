@@ -151,7 +151,7 @@ Item {
 
         ColumnLayout {
             id: content
-            width: Math.min(1310, viewport.width - (screen.compact ? 26 : viewport.width * 0.16))
+            width: Math.min(1474, viewport.width - (screen.compact ? 26 : Math.max(48, viewport.width * 0.11)))
             height: implicitHeight
             x: (viewport.width - width) / 2
             spacing: screen.compact ? 11 : 15
@@ -346,8 +346,8 @@ Item {
                     ExpressiveText { Layout.fillWidth: true; text: screen.selected?.detail || ""; role: "caption"; wrapMode: Text.Wrap }
                     ExpressiveText { visible: text.length > 0; text: screen.selected?.tag || ""; role: "caption" }
                     ScoreBar { Layout.fillWidth: true; fraction: screen.selected?.fraction || 0 }
-                    SectionHeading { label: "Section performance"; symbol: 3 }
-                    ExpressiveEmpty { visible: !sectionList.count; text: "No section breakdown available for this attempt."; role: "caption" }
+                    SectionHeading { label: "Domain performance"; symbol: 3 }
+                    ExpressiveEmpty { visible: !sectionList.count; text: "No domain breakdown available for this attempt."; role: "caption" }
                     ListView {
                         reuseItems: true
                         id: sectionList
