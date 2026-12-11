@@ -13,6 +13,7 @@
 #include <QSettings>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <QSet>
 #include <QFile>
@@ -897,7 +898,7 @@ public:
                           sqlite3_column_bytes(statement.get(), 0));
     }
 
-    bool storeLibrary(const QByteArray &payload, const QByteArray &audit, const QJsonObject &library) const
+    bool storeLibrary(const QByteArray &payload, const QByteArray &audit, const QJsonObject &library, const QJsonValue &queue) const
     {
         auto statement = prepare("INSERT INTO library_snapshot VALUES(1,1,?) ON CONFLICT(id)"
                                  " DO UPDATE SET revision=revision+1,payload=excluded.payload");
@@ -913,7 +914,7 @@ public:
         }
         if (library.value("bank").toArray().isEmpty() && !exec("DELETE FROM bulk_edit_log"))
             return false;
-        return syncQueue(library, true) && exec("COMMIT");
+        return (queue.isUndefined() ? syncQueue(library, true) : restoreQueue(queue)) && exec("COMMIT");
     }
 
     QVariantList bulkLog(qint64 beforeId) const
@@ -1000,6 +1001,56 @@ public:
                 return false;
         }
         return inTransaction || exec("COMMIT");
+    }
+
+    QJsonValue reviewQueue() const
+    {
+        auto statement = prepare("SELECT key,ease,interval,repetitions,due FROM review_queue ORDER BY key");
+        if (!statement)
+            return QJsonValue::Undefined;
+        QJsonArray rows;
+        int status;
+        while ((status = sqlite3_step(statement.get())) == SQLITE_ROW) {
+            rows.append(QJsonObject{
+                {"key", QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(statement.get(), 0)),
+                                          sqlite3_column_bytes(statement.get(), 0))},
+                {"ease", sqlite3_column_double(statement.get(), 1)},
+                {"interval", sqlite3_column_int(statement.get(), 2)},
+                {"repetitions", sqlite3_column_int(statement.get(), 3)},
+                {"due", sqlite3_column_int64(statement.get(), 4)}
+            });
+        }
+        return status == SQLITE_DONE ? QJsonValue(rows) : QJsonValue(QJsonValue::Undefined);
+    }
+
+    bool restoreQueue(const QJsonValue &queue) const
+    {
+        if (!queue.isArray() || !exec("DELETE FROM review_queue"))
+            return false;
+        auto statement = prepare("INSERT INTO review_queue(key,ease,interval,repetitions,due) VALUES (?,?,?,?,?)");
+        if (!statement)
+            return false;
+        for (const auto &row : queue.toArray()) {
+            const auto item = row.toObject();
+            const auto key = item.value("key").toString().toUtf8();
+            const auto ease = item.value("ease").toDouble();
+            const auto interval = item.value("interval").toInteger(-1);
+            const auto repetitions = item.value("repetitions").toInteger(-1);
+            const auto due = item.value("due").toInteger(-1);
+            if ((!key.startsWith("card:") && !key.startsWith("question:")) || key == "card:" || key == "question:"
+                || key.contains('\0') || !std::isfinite(ease) || ease <= 0
+                || interval < 0 || interval > std::numeric_limits<int>::max()
+                || repetitions < 0 || repetitions > std::numeric_limits<int>::max() || due < 0
+                || sqlite3_reset(statement.get()) != SQLITE_OK
+                || sqlite3_bind_text(statement.get(), 1, key.constData(), key.size(), SQLITE_TRANSIENT) != SQLITE_OK
+                || sqlite3_bind_double(statement.get(), 2, ease) != SQLITE_OK
+                || sqlite3_bind_int(statement.get(), 3, int(interval)) != SQLITE_OK
+                || sqlite3_bind_int(statement.get(), 4, int(repetitions)) != SQLITE_OK
+                || sqlite3_bind_int64(statement.get(), 5, due) != SQLITE_OK
+                || sqlite3_step(statement.get()) != SQLITE_DONE)
+                return false;
+        }
+        return true;
     }
 
     QVariantMap dueReview(qint64 cutoff) const
@@ -1091,11 +1142,19 @@ private:
     }
 };
 
-QString expandedReviewLibrary(const QString &folder, const QString &contents)
+QString expandedReviewLibrary(const QString &folder, const QString &contents, bool includeQueue = false)
 {
     auto data = QJsonDocument::fromJson(contents.toUtf8()).object();
     auto reviews = data.value("attemptReviews").toObject();
     ReviewArchive archive(folder, false);
+    if (includeQueue) {
+        if (!archive.exec("BEGIN"))
+            return {};
+        const auto queue = archive.reviewQueue();
+        if (queue.isUndefined())
+            return {};
+        data.insert("reviewQueue", queue);
+    }
     for (auto it = reviews.begin(); it != reviews.end(); ++it) {
         if (!it.value().isString())
             continue;
@@ -1338,7 +1397,7 @@ QString Backend::expandReviews(const QString &library) const
     return expandedReviewLibrary(m_databaseFolder, library);
 }
 
-bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const QByteArray &bulkAudit)
+bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const QByteArray &bulkAudit, bool restoring)
 {
     if (m_databaseFolder.isEmpty())
         return false;
@@ -1352,7 +1411,9 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const Q
         reviews.insert(latestId, data.value("lastReview"));
     const bool needsArchive = std::any_of(reviews.constBegin(), reviews.constEnd(),
         [](const QJsonValue &review) { return review.isObject(); });
-    const bool useSqlLibrary = m_sqlLibrary || !bulkAudit.isEmpty();
+    const auto backupQueue = data.take("reviewQueue");
+    const auto queue = restoring ? backupQueue : QJsonValue(QJsonValue::Undefined);
+    const bool useSqlLibrary = m_sqlLibrary || !bulkAudit.isEmpty() || !queue.isUndefined();
     std::unique_ptr<ReviewArchive> archive;
     if (needsArchive || useSqlLibrary) {
         archive = std::make_unique<ReviewArchive>(m_databaseFolder, true);
@@ -1394,7 +1455,7 @@ bool Backend::writeLibrary(const QString &contents, bool preserveLegacy, const Q
     data.insert("attemptReviews", reviews);
     const auto payload = QJsonDocument(data).toJson(QJsonDocument::Compact);
     if (useSqlLibrary) {
-        if (!archive->storeLibrary(payload, bulkAudit, data))
+        if (!archive->storeLibrary(payload, bulkAudit, data, queue))
             return false;
         m_sqlLibrary = true;
         if (QFile::exists(path) && !QFile::remove(path))
@@ -1443,7 +1504,7 @@ bool Backend::saveLibrary(const QString &contents)
 
 bool Backend::restoreLibrary(const QString &contents)
 {
-    if (!writeLibrary(contents))
+    if (!writeLibrary(contents, false, {}, true))
         return false;
     m_libraryReadOnly = false;
     return true;
@@ -1493,7 +1554,7 @@ Backend::~Backend()
 void Backend::writeAnalyticsExport(const QUrl &url, const QString &contents, const QString &operation)
 {
     analyticsWriter.start([this, url, contents, operation, folder = m_databaseFolder] {
-        const auto data = operation == "backup" ? expandedReviewLibrary(folder, contents) : contents;
+        const auto data = operation == "backup" ? expandedReviewLibrary(folder, contents, true) : contents;
         const bool success = url.isLocalFile() && !data.isEmpty() && writeJson(url.toLocalFile(), data);
         QMetaObject::invokeMethod(this, [this, operation, success] {
             emit analyticsExportFinished(operation, success);

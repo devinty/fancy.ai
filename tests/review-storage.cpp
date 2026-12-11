@@ -150,6 +150,39 @@ int main(int argc, char **argv)
     if (remaining.value("count").toInt() != 1 || remaining.value("key") != "question:synthetic")
         return fail(13, "Review queue did not retain the expected due question.");
 
+    const auto backupUrl = QUrl::fromLocalFile(directory.filePath("scheduled-backup.json"));
+    QEventLoop exportLoop;
+    bool exported = false;
+    QObject::connect(&backend, &Backend::analyticsExportFinished, &exportLoop,
+                     [&](const QString &, bool success) {
+        exported = success;
+        exportLoop.quit();
+    });
+    QTimer::singleShot(3000, &exportLoop, &QEventLoop::quit);
+    backend.writeAnalyticsExport(backupUrl, serialize(cleared), "backup");
+    exportLoop.exec();
+    QTemporaryDir restoredDirectory;
+    Backend restored;
+    if (!exported || !restoredDirectory.isValid()
+        || !restored.openDatabase(QUrl::fromLocalFile(restoredDirectory.path())).isEmpty()
+        || !restored.restoreLibrary(backend.readFile(backupUrl)))
+        return fail(25, "Could not export and restore the scheduled review backup.");
+    if (restored.dueStudyReview(now + 1000).value("count").toInt() != 1
+        || restored.dueStudyReview(now + 86400001).value("count").toInt() != 2)
+        return fail(25, "The restored backup lost the flashcard schedule.");
+    if (!restored.rateStudyReview(remaining, rating))
+        return fail(25, "Could not advance the restored question schedule.");
+    const auto restoredCard = restored.dueStudyReview(now + 86400001);
+    for (const auto &field : rating.keys())
+        if (restoredCard.value(field) != rating.value(field))
+            return fail(25, "The restored backup changed a flashcard rating field.");
+
+    auto invalidBackup = digest(backend.readFile(backupUrl));
+    invalidBackup.insert("reviewQueue", QJsonArray{QJsonObject{}});
+    if (restored.restoreLibrary(serialize(invalidBackup))
+        || restored.dueStudyReview(now + 86400001) != restoredCard)
+        return fail(25, "A failed schedule restore changed the review queue.");
+
     auto changed = cleared;
     auto edited = synthetic;
     edited.insert("topic", "Arithmetic");

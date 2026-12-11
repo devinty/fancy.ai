@@ -323,7 +323,7 @@ Item {
                     spacing: 16
                     ColumnLayout {
                         spacing: 4
-                        Body { text: "Due today"; font.bold: true }
+                        Body { text: "Due now"; font.bold: true }
                         Body {
                             text: dashboard.controller.dueStudyCount === 1 ? qsTr("1 review item")
                                 : qsTr("%1 review items").arg(dashboard.controller.dueStudyCount)
