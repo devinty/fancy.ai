@@ -1,6 +1,7 @@
 .pragma library
 .import "Import.js" as QuestionImport
 .import "SetSelection.mjs" as SetSelection
+.import "Classification.mjs" as Classification
 
 function keyed(question) {
     return question.correct.length > 0 && (!question.choices.length || question.correct.every(index =>
@@ -56,8 +57,13 @@ function chooseMixed(questions, limit, shuffle) {
     return ordered.filter(question => selected.has(question))
 }
 
+function compareClassification(left, right) {
+    return Classification.compare(left, right)
+}
+
 function fieldValues(questions, field) {
-    return Array.from(new Set(questions.map(question => question[field]).filter(Boolean))).sort()
+    const values = Array.from(new Set(questions.map(question => question[field]).filter(Boolean)))
+    return field === "section" || field === "topic" ? values.sort(compareClassification) : values.sort()
 }
 
 var questionOrderLabels = ["Default order", "Difficulty (easy first)", "Difficulty (hard first)", "Question text (A–Z)"]
