@@ -206,6 +206,11 @@ Item {
         Layout.preferredWidth: 1
         implicitHeight: dashboard.shortWindow || dashboard.stackedPanels ? 78 : 110
         radius: AppShape.medium
+        HoverHandler { id: progressHover }
+        ToolTip.visible: progressHover.hovered
+        ToolTip.delay: 225
+        ToolTip.text: entry.title + " · " + entry.percent + "% mastered"
+        Accessible.name: ToolTip.text
 
         ColumnLayout {
             anchors.fill: parent
@@ -215,7 +220,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 7
                 Icon { destination: tile.entry.icon; variant: "status"; ink: dashboard.lavender }
-                Caption { Layout.fillWidth: true; text: tile.entry.title; elide: Text.ElideRight }
+                Caption { Layout.fillWidth: true; text: tile.entry.title.split(" › ").pop(); elide: Text.ElideRight }
             }
             Item { Layout.fillHeight: true }
             Heading { text: tile.entry.percent + "%"; role: "metric"; font.pixelSize: 24 }
@@ -447,7 +452,7 @@ Item {
                                 StudyProgressTile { required property var modelData; entry: modelData }
                             }
                         }
-                        Caption { visible: !dashboard.stats.progress.length; text: "Add topics or sections to see progress here." }
+                        Caption { visible: !dashboard.stats.progress.length; text: "Add domains or modules to see progress here." }
                     }
                 }
             }
@@ -465,7 +470,7 @@ Item {
         }
         body: ColumnLayout {
             spacing: 10
-            Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Percentage of questions mastered in each topic." }
+            Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Percentage of questions mastered by domain and module." }
             ListView {
                 id: topicsList
                 visible: count > 0
@@ -483,7 +488,7 @@ Item {
                     Caption { text: modelData.percent + "%" }
                 }
             }
-            Caption { visible: !topicsList.count; text: "No topic progress yet." }
+            Caption { visible: !topicsList.count; text: "No module progress yet." }
             OutlinedPillButton { text: "Open Analytics"; symbol: 3; onClicked: { studyDetails.close(); dashboard.navigate(3) } }
         }
     }
