@@ -50,8 +50,11 @@ ExpressiveSurface {
                 required property int index
                 readonly property bool selected: nav.activeIndex === index
                 readonly property real centerOnIsland: nav.inset + nav.itemWidth * (index + 0.5)
-                readonly property bool onPill: selectedPill.visible
-                    && centerOnIsland >= selectedPill.x && centerOnIsland <= selectedPill.x + selectedPill.width
+                readonly property bool onPill: pillCovers(0)
+                function pillCovers(halfWidth) {
+                    return selectedPill.visible && centerOnIsland - halfWidth >= selectedPill.x
+                        && centerOnIsland + halfWidth <= selectedPill.x + selectedPill.width
+                }
                 width: nav.itemWidth
                 height: nav.height - 2 * nav.inset
                 text: modelData.label
@@ -83,7 +86,7 @@ ExpressiveSurface {
                         alignmentTarget: navGlyph
                         alignmentContext: "nav icon slot"
                         destination: tab.modelData.icon
-                        ink: tab.onPill ? Theme.dashboardOnAccent : Theme.dashboardInk
+                        ink: tab.pillCovers(width / 2) ? Theme.dashboardOnAccent : Theme.dashboardInk
                     }
                     ExpressiveText {
                         visible: !nav.compact
@@ -92,7 +95,7 @@ ExpressiveSurface {
                         role: "label"
                         alignmentContext: "navigation label"
                         font.pixelSize: nav.itemWidth < Mui.spacing(13) ? Mui.type("caption")[0] : Mui.type("label")[0]
-                        color: tab.onPill ? Theme.dashboardOnAccent : Theme.dashboardInk
+                        color: tab.pillCovers(Math.min(width, implicitWidth) / 2) ? Theme.dashboardOnAccent : Theme.dashboardInk
                         opacity: tab.selected ? 1 : 0.84
                         Behavior on opacity { NumberAnimation { duration: Motion.quick } }
                         text: tab.text
