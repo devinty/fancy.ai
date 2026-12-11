@@ -24,11 +24,15 @@ def main():
                                     text=True, encoding="utf-8", errors="replace", timeout=15)
         except subprocess.TimeoutExpired as error:
             print("Startup smoke test timed out.", file=sys.stderr)
-            print((error.output or b"").decode("utf-8", errors="replace"), file=sys.stderr)
+            output = error.output or ""
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", errors="replace")
+            print(output, file=sys.stderr)
             return 1
         if (result.returncode or "Main window loaded" not in result.stdout
                 or re.search(r"failed to load component|TypeError|ReferenceError|binding loop|cannot assign"
                              r"|required property.*not", result.stdout, re.IGNORECASE)):
+            print(f"Startup smoke test failed (exit status {result.returncode}).", file=sys.stderr)
             print(result.stdout, file=sys.stderr)
             return 1
     return 0

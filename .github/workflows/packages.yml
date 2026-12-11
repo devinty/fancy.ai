@@ -179,7 +179,10 @@ jobs:
           New-Item -ItemType Directory -Path dist, "$stage/licenses" -Force | Out-Null
           Copy-Item LICENSE, assets/fonts/*-OFL.txt, docs/BINARY-DISTRIBUTION.md "$stage/licenses"
           $exe = "$stage/fancy.ai.exe"
-          windeployqt --release --qmldir "$PWD/qml" --no-translations --no-compiler-runtime $exe
+          windeployqt --release --qmldir "$PWD/qml" --include-plugins qoffscreen --no-translations --no-compiler-runtime $exe
+          if (-not (Get-ChildItem -LiteralPath $stage -Recurse -Filter qoffscreen.dll)) {
+            throw 'Qt offscreen platform plugin was not deployed'
+          }
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
           $vs = & $vswhere -latest -version $env:VS_VERSION -products '*' -property installationPath
           if (-not $vs) { throw "Visual Studio $env:VS_VERSION was not found" }
