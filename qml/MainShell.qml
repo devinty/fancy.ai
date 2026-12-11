@@ -154,8 +154,8 @@ Item {
             anchors.bottom: shell.focusTest ? parent.bottom : island.top
             anchors.bottomMargin: 8
             width: Math.min(parent.width - 22, status.implicitWidth + 24)
-            height: 31
-            radius: AppShape.full(width, height)
+            height: Math.max(31, status.contentHeight + 12)
+            radius: Theme.dashboardInnerRadius
             Label {
                 id: status
                 anchors.fill: parent
@@ -165,6 +165,8 @@ Item {
                 verticalAlignment: Text.AlignVCenter
                 color: Theme.dashboardInk
                 text: notification.message
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
             }
         }
