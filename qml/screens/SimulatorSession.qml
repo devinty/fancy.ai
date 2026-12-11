@@ -16,19 +16,32 @@ Item {
     readonly property color pendingInk: Theme.dashboardPending
 
     function resetQuestionScroll() {
-        if (readerScroll.contentItem)
-            readerScroll.contentItem.contentY = 0
-        if (questionGrid.count > app.current)
+        readerScroll.contentY = 0
+        if (questionGrid.count > app.current && mapPanel.visible)
             questionGrid.positionViewAtIndex(app.current, GridView.Contain)
     }
 
     function toggleMap() {
-        app.showQuestionMap = !app.showQuestionMap
-        if (app.showQuestionMap && narrow)
-            Qt.callLater(() => {
-                const top = mapPanel.mapToItem(examLayout, 0, 0).y
-                viewport.contentY = Math.max(0, Math.min(top, viewport.contentHeight - viewport.height))
-            })
+        if (narrow)
+            mapPopup.open()
+        else
+            app.showQuestionMap = !app.showQuestionMap
+    }
+
+    onNarrowChanged: if (!narrow && mapPopup.visible) mapPopup.close()
+
+    Popup {
+        id: mapPopup
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(session.width - 28, 410)
+        height: Math.min(session.height - 20, 575)
+        modal: true
+        focus: true
+        padding: 0
+        background: null
+        contentItem: Item { id: compactMapHost }
+        onClosed: if (mapButton.visible) mapButton.forceActiveFocus(Qt.PopupFocusReason)
     }
 
     component SessionButton: ExpressiveButton {
@@ -38,23 +51,15 @@ Item {
 
     component ExamText: ExpressiveText { wrapMode: Text.Wrap }
 
-    Flickable {
-        id: viewport
-        anchors.fill: parent
-        anchors.topMargin: session.narrow ? 10 : 17
+    ColumnLayout {
+        id: examLayout
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.topMargin: session.narrow ? 8 : 15
         anchors.bottomMargin: 12
-        contentWidth: width
-        contentHeight: examLayout.height
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-        ColumnLayout {
-            id: examLayout
-            width: Math.min(1210, viewport.width - (session.narrow ? 20 : 48))
-            height: Math.max(implicitHeight, Math.min(viewport.height, 744))
-            x: (viewport.width - width) / 2
-            spacing: session.narrow ? 9 : 15
+        width: Math.min(1474, session.width - (session.narrow ? 20 : 48))
+        spacing: session.narrow ? 8 : 12
 
             RowLayout {
                 Layout.fillWidth: true
@@ -103,6 +108,8 @@ Item {
                                 Layout.fillWidth: true
                                 role: "title"
                                 text: app.finished ? app.score + " / " + (app.displayedResult?.gradable ?? app.questions.length) + " correct" : app.examTitle
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
                             ExpressiveText {
@@ -112,7 +119,7 @@ Item {
                                     ? app.displayedResult.wrong + " incorrect · " + app.displayedResult.blank + " unanswered"
                                       + (app.displayedResult.pending ? " · " + app.displayedResult.pending + " pending review" : "")
                                       + (app.displayedResult.points !== undefined ? " · " + Number(app.displayedResult.points.toFixed(2)) + " points" : "")
-                                    : app.questions.length + " questions · " + app.sections + (app.sections === 1 ? " section" : " sections")
+                                    : app.questions.length + " questions · " + app.sections + (app.sections === 1 ? " domain" : " domains")
                                       + (app.untimed ? " · Untimed" : " · Timed · " + Math.round(app.duration / 60) + " min")
                                 elide: Text.ElideRight
                             }
@@ -121,7 +128,7 @@ Item {
                                 visible: app.active
                                 role: "caption"
                                 text: "Incorrect penalty: " + app.currentPenalty
-                                    + (app.currentTimedSection?.limit ? " · Section remaining: " + app.formatClock(app.sectionSeconds, false) : "")
+                                    + (app.currentTimedSection?.limit ? " · Domain remaining: " + app.formatClock(app.sectionSeconds, false) : "")
                                 wrapMode: Text.Wrap
                             }
 
@@ -174,16 +181,19 @@ Item {
             GridLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                columns: session.narrow ? 1 : 2
+                id: studyGrid
+                columns: mapPanel.visible && !session.narrow ? 2 : 1
                 columnSpacing: 10
                 rowSpacing: 10
 
                 ExpressiveSurface {
                     id: reader
+                    Layout.row: 0
+                    Layout.column: 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.preferredWidth: 1
-                    Layout.minimumHeight: session.narrow ? 465 : 405
+                    Layout.minimumHeight: 0
                     radius: AppShape.container
 
                     ColumnLayout {
@@ -195,23 +205,37 @@ Item {
                             ExpressiveText {
                                 Layout.fillWidth: true
                                 role: "label"
-                                text: app.question.section
+                                text: [app.question.section || "Unassigned domain", app.question.topic].filter(Boolean).join(" › ")
                                 color: session.accent
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
                             ExpressiveText { role: "caption"; text: "Question " + (app.current + 1) + " / " + app.questions.length }
                         }
 
-                        ScrollView {
+                        Flickable {
                             id: readerScroll
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            contentWidth: availableWidth
+                            Layout.minimumHeight: 48
+                            contentWidth: width
+                            contentHeight: questionContent.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
                             clip: true
-                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            Rectangle {
+                                parent: readerScroll
+                                anchors.fill: parent
+                                visible: readerScroll.layer.enabled
+                                z: -1
+                                color: reader.tone
+                            }
 
                             ColumnLayout {
-                                width: Math.max(0, readerScroll.availableWidth - 3)
+                                id: questionContent
+                                width: Math.max(0, readerScroll.width - 10)
                                 spacing: 9
                                 ExamText {
                                     visible: !!text
@@ -223,8 +247,8 @@ Item {
                                 ExamText {
                                     Layout.fillWidth: true
                                     text: app.question.prompt
-                                    role: "headline"
-                                    font.pixelSize: session.narrow ? 19 : 23
+                                    role: "title"
+                                    font.pixelSize: session.narrow ? 18 : 21
                                     lineHeightRatio: 1.18
                                 }
                                 ExpressiveText {
@@ -326,7 +350,7 @@ Item {
                                                 color: choice.stateInk
                                                 role: "label"
                                             }
-                                            ExamText { Layout.fillWidth: true; text: choice.modelData; font.pixelSize: 17 }
+                                            ExamText { Layout.fillWidth: true; Layout.minimumWidth: 0; text: choice.modelData; font.pixelSize: session.narrow ? 15 : 16 }
                                             Icon {
                                                 visible: choice.correct || choice.wrong
                                                 variant: "status"
@@ -383,7 +407,7 @@ Item {
                         Flow {
                             Layout.fillWidth: true
                             spacing: 5
-                            SessionButton { text: app.showQuestionMap ? "Hide map" : "Show map"; symbol: 4; onClicked: session.toggleMap() }
+                            SessionButton { id: mapButton; text: !session.narrow && app.showQuestionMap ? "Hide map" : "Question map"; symbol: 4; onClicked: session.toggleMap() }
                             SessionButton { visible: app.canCheckAnswer; text: "Check answer"; symbol: 16; onClicked: app.checkCurrentAnswer() }
                             SessionButton {
                                 visible: app.active
@@ -392,20 +416,32 @@ Item {
                                 filled: !!app.flags[app.current]
                                 onClicked: app.toggleFlag()
                             }
-                            SessionButton {
-                                visible: app.active && !!app.question.uid
-                                symbol: 49
-                                text: app.annotations[app.question.uid]?.suspectedDuplicate
-                                    ? "Remove duplicate mark" : "Mark suspected duplicate"
-                                onClicked: app.toggleBankAnnotation(app.question.uid, "suspectedDuplicate")
-                            }
                             SessionButton { visible: app.active && !app.answerChecked && !!app.question.hint; text: app.showHint ? "Hide hint" : "Hint"; onClicked: app.showHint = !app.showHint }
                             SessionButton { visible: app.active && !app.answerChecked && app.selection.length > 0; text: "Clear answer"; onClicked: app.selectAnswer(-1) }
                             SessionButton { visible: app.finished; text: "Score summary"; onClicked: app.showScoreSummary = true }
                             SessionButton { visible: app.finished; text: "Notes and flashcard"; symbol: 13; onClicked: session.notesRequested(app.question) }
-                            SessionButton { visible: app.finished; text: "View analytics"; symbol: 3; onClicked: app.mode = 3 }
-                            SessionButton { visible: app.finished; text: "Back to sets"; symbol: 1; onClicked: app.mode = 1 }
-                            SessionButton { visible: app.finished; text: "Exit review"; onClicked: app.returnToSimulatorStart() }
+                            SessionButton {
+                                id: questionActions
+                                visible: app.finished || (app.active && !!app.question.uid)
+                                text: "More question actions"
+                                label: ""
+                                symbol: 29
+                                onClicked: questionMenu.open()
+                            }
+                            SurfaceMenu {
+                                id: questionMenu
+                                anchorItem: questionActions
+                                SurfaceMenuItem {
+                                    visible: app.active && !!app.question.uid
+                                    symbol: 49
+                                    text: app.annotations[app.question.uid]?.suspectedDuplicate
+                                        ? "Remove duplicate mark" : "Mark suspected duplicate"
+                                    onTriggered: app.toggleBankAnnotation(app.question.uid, "suspectedDuplicate")
+                                }
+                                SurfaceMenuItem { visible: app.finished; text: "View analytics"; symbol: 3; onTriggered: app.mode = 3 }
+                                SurfaceMenuItem { visible: app.finished; text: "Back to sets"; symbol: 1; onTriggered: app.mode = 1 }
+                                SurfaceMenuItem { visible: app.finished; text: "Exit review"; onTriggered: app.returnToSimulatorStart() }
+                            }
                         }
 
                         RowLayout {
@@ -421,7 +457,7 @@ Item {
                                 filled: true
                                 symbol: app.current === app.questions.length - 1 && !app.finished ? 16 : 22
                                 text: app.current === app.questions.length - 1 && !app.finished ? "Finish"
-                                    : app.currentTimedSection && !app.canVisitQuestion(app.current + 1) ? "Next section" : "Next"
+                                    : app.currentTimedSection && !app.canVisitQuestion(app.current + 1) ? "Next domain" : "Next"
                                 enabled: !app.finished || app.current < app.questions.length - 1
                                 onClicked: {
                                     if (app.canVisitQuestion(app.current + 1))
@@ -439,12 +475,18 @@ Item {
 
                 ExpressiveSurface {
                     id: mapPanel
-                    visible: app.showQuestionMap
-                    Layout.fillWidth: session.narrow
-                    Layout.fillHeight: !session.narrow
-                    Layout.preferredWidth: session.narrow ? 1 : 305
-                    Layout.minimumWidth: session.narrow ? 0 : 265
-                    implicitHeight: session.narrow ? 320 : 370
+                    parent: session.narrow ? compactMapHost : studyGrid
+                    visible: session.narrow ? mapPopup.visible : app.showQuestionMap
+                    states: State {
+                        when: session.narrow
+                        AnchorChanges { target: mapPanel; anchors.left: compactMapHost.left; anchors.right: compactMapHost.right
+                                        anchors.top: compactMapHost.top; anchors.bottom: compactMapHost.bottom }
+                    }
+                    Layout.row: 0
+                    Layout.column: 1
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: Math.min(325, session.width * 0.27)
+                    Layout.minimumWidth: 235
                     radius: AppShape.container
                     bottomLeftRadius: AppShape.large
                     ColumnLayout {
@@ -455,7 +497,8 @@ Item {
                             Layout.fillWidth: true
                             spacing: 7
                             ExpressiveIcon { symbol: 3 }
-                            ExpressiveText { text: app.finished ? "Answer review" : "Test progress"; role: "title" }
+                            ExpressiveText { Layout.fillWidth: true; text: app.finished ? "Answer review" : "Test progress"; role: "title"; wrapMode: Text.Wrap }
+                            SessionButton { visible: session.narrow; text: "Close"; onClicked: mapPopup.close() }
                         }
                         ExpressiveText { text: app.answered + " of " + app.questions.length + " answered"; role: "body" }
                         Rectangle {
@@ -471,18 +514,23 @@ Item {
                                 color: session.accent
                             }
                         }
-                        GridView {
-                            id: questionGrid
+                        Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.minimumHeight: 95
-                            Layout.maximumHeight: Math.max(95, Math.ceil(count / 4) * cellHeight)
+                            Layout.minimumHeight: 45
+                            GridView {
+                            id: questionGrid
+                            width: parent.width
+                            height: Math.min(Math.max(cellHeight, Math.floor(parent.height / cellHeight) * cellHeight),
+                                             Math.max(cellHeight, Math.ceil(count / columns) * cellHeight))
+                            readonly property int columns: width >= 245 ? 5 : 4
                             clip: true
-                            cellWidth: Math.floor(width / 4)
+                            boundsBehavior: Flickable.StopAtBounds
+                            cellWidth: Math.floor((width - 8) / columns)
                             cellHeight: 45
                             model: app.questions.length
-                            ScrollBar.vertical: ScrollBar {}
-                            onVisibleChanged: if (visible) Qt.callLater(session.resetQuestionScroll)
+                            ScrollBar.vertical: ScrollBar { policy: questionGrid.contentHeight > questionGrid.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                            onVisibleChanged: if (visible) Qt.callLater(() => positionViewAtIndex(app.current, GridView.Contain))
                             delegate: SessionButton {
                                 id: jump
                                 required property int index
@@ -501,7 +549,7 @@ Item {
                                 onClicked: {
                                     app.visitQuestion(index)
                                     if (session.narrow)
-                                        viewport.contentY = 0
+                                        mapPopup.close()
                                 }
                                 background: Rectangle {
                                     radius: jump.down ? AppShape.small : AppShape.medium
@@ -522,6 +570,7 @@ Item {
                                     }
                                 }
                             }
+                        }
                         }
                         Flow {
                             Layout.fillWidth: true
@@ -545,10 +594,8 @@ Item {
                             role: "caption"
                             text: app.flags.filter(flag => flag).length + " flagged for review"
                         }
-                        Item { Layout.fillHeight: true }
                     }
                 }
             }
         }
-    }
 }
