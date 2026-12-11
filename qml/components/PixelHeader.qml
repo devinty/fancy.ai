@@ -59,8 +59,7 @@ RowLayout {
     }
     Repeater {
         model: [{label: "Import", icon: 5, key: "import"}, {label: "AI", icon: 8, key: "ai"},
-                {label: "Appearance", icon: 15, key: "appearance"}, {label: "Clocks", icon: 10, key: "clocks"},
-                {label: "Reset", icon: 6, key: "reset"}]
+                {label: "Appearance", icon: 15, key: "appearance"}]
         ToolbarAction {
             id: headerButton
             required property var modelData
@@ -127,9 +126,9 @@ RowLayout {
             SurfaceMenuItem { text: "Search questions"; symbol: 17; onTriggered: header.action("search", gear) }
             SurfaceMenuItem { text: "AI Studio"; symbol: 8; opensOverlay: true; onTriggered: header.action("studio", gear) }
             SurfaceMenuItem { text: "Simulator notifications"; symbol: 56; opensOverlay: true; onTriggered: header.action("notifications", gear) }
-            SurfaceMenuItem { text: "Appearance"; symbol: 15; opensOverlay: true; onTriggered: header.action("appearance", gear) }
-            SurfaceMenuItem { text: "Storage & diagnostics"; symbol: 33; opensOverlay: true; onTriggered: header.action("diagnostics", gear) }
-            SurfaceMenuItem { text: header.preview ? "Use my study data" : "Show reference preview"; onTriggered: header.action("preview", gear) }
+            SurfaceMenuItem { text: "Clocks"; symbol: 10; opensOverlay: true; onTriggered: header.action("clocks", gear) }
+            SurfaceMenuItem { text: "Reset & restore"; symbol: 6; opensOverlay: true; onTriggered: header.action("reset", gear) }
+            SurfaceMenuItem { text: "Support & reference"; symbol: 33; opensOverlay: true; onTriggered: header.action("diagnostics", gear) }
         }
     }
 }
