@@ -1,89 +1,364 @@
-<p align="center"><img src="assets/icons/fancy.ai-logo.png" width="104" alt="fancy.ai logo"></p>
+<div align="center">
 
-# fancy.ai
+  <img src="assets/icons/fancy.ai-logo.png" width="120" alt="fancy.ai logo" />
 
-**An offline-first desktop study workspace and mock exam simulator.** Import questions, build reusable practice sets, take timed or untimed tests, and review your progress. Core study features work without an AI account.
+  # fancy.ai
 
-![fancy.ai Dashboard with demo activity and study progress](docs/screenshots/dashboard.webp)
+  **Study smarter. Practice with purpose.**
+
+  An offline-first desktop study workspace and mock exam simulator.<br />
+  Your questions, your practice sets, your progress — all in one place.
+
+  [![Release](https://img.shields.io/github/v/release/devinty/fancy.ai?style=flat-square&color=c5a7f2&label=release)](https://github.com/devinty/fancy.ai/releases/latest)
+  [![Build](https://img.shields.io/github/actions/workflow/status/devinty/fancy.ai/packages.yml?style=flat-square&label=build)](https://github.com/devinty/fancy.ai/actions/workflows/packages.yml)
+  [![License](https://img.shields.io/github/license/devinty/fancy.ai?style=flat-square&color=c5a7f2)](LICENSE)
+  [![Qt](https://img.shields.io/badge/Qt-6.7%2B-41cd52?style=flat-square&logo=qt&logoColor=white)](https://www.qt.io/)
+  [![Downloads](https://img.shields.io/github/downloads/devinty/fancy.ai/total?style=flat-square&color=c5a7f2)](https://github.com/devinty/fancy.ai/releases)
+
+  **Linux · macOS · Windows**
+
+  [**Download fancy.ai**](https://github.com/devinty/fancy.ai/releases/latest) · [Features](#features) · [Getting started](#getting-started) · [Build from source](#build-from-source)
+
+</div>
+
+<br />
+
+![fancy.ai dashboard — study activity, performance metrics and progress in a rounded dark desktop interface](docs/screenshots/dashboard.webp)
+
+<div align="center">
+  <sub>Material 3 Expressive-inspired design, native Qt Quick interface, and a dedicated space for focused learning.</sub>
+</div>
+
+---
+
+## Why fancy.ai?
+
+Studying should be about understanding the material, not managing a collection of disconnected question files, spreadsheets and mock tests.
+
+**fancy.ai brings the entire practice cycle into one desktop workspace.** Import your own questions, decide exactly what you want to practice, simulate an exam, review your mistakes and track how your understanding changes over time.
+
+Built with Qt and C++, fancy.ai puts local study data and native desktop interactions first. AI is available when you want it, not a requirement when you don't.
+
+| Bring your own questions | Practice your way | Learn from every attempt |
+| :--- | :--- | :--- |
+| Import and organize reusable question banks. | Build targeted sets with precise question quotas and exam rules. | Review answers, revisit mistakes and monitor progress. |
+| **Offline-first** | **Customizable** | **Progress-focused** |
 
 ## Features
 
-- **Question bank** with offline JSON, JSON Lines, and CSV import, search, difficulty and alphabetic ordering, explanations, notes, favorites, and suspected duplicates.
-- **Set builder** with a four-step wizard, templates, question filters, timing, and draft previews.
-- **Simulator** with pause and resume, question flags, answer checking, and a focused testing layout.
-- **Results and Analytics** with answer review, retry, score trends, flashcards, history exports, and database backups.
-- **Optional AI** for question drafts, explanations, grading suggestions, and filling missing metadata. The app validates generated questions before they can be added to the bank.
+### 01 · Question Bank
 
-| Question bank | Simulator results |
-| --- | --- |
-| ![Question bank with sample question](docs/screenshots/question-bank.webp) | ![Completed test with score and answer breakdown](docs/screenshots/results.webp) |
+Your study material, organized and ready to use.
 
-## Desktop packages
+- Import questions from JSON, JSON Lines and CSV without an AI account.
+- Search and filter by exam, domain, module, difficulty and tags.
+- Organize questions with notes, favorites and suspected duplicate markers.
+- Review explanations, hints and available question metadata.
+- Make bulk metadata edits with an audit history.
+- Keep modules scoped to their parent domains, including modules with identical names.
 
-The **Desktop packages** GitHub Actions workflow builds these files. Download the artifact and its `SHA256SUMS` from a successful run.
+![Question Bank with filters, a sample question and answer review](docs/screenshots/question-bank.webp)
 
-| Platform | Files | Architecture |
-| --- | --- | --- |
-| Linux | `fancy.ai-x86_64.AppImage`, `fancy.ai-aarch64.AppImage` | Select x64 or ARM64 |
-| macOS | `fancy.ai-macos-universal.dmg` | One Universal 2 app for Intel and Apple Silicon |
-| Windows | `fancy.ai-windows-x64.msi`, `fancy.ai-windows-arm64.msi` | Select x64 or ARM64 |
+### 02 · Create the exact practice set you need
 
-- On **Linux**, mark the AppImage executable and open it. Use `--appimage-extract-and-run` if FUSE is unavailable. The bundled build targets Debian 13-era Linux with glibc 2.41 or newer and includes Qt.
-- On **macOS**, open the DMG and drag **fancy.ai** to Applications. CI uses an ad hoc signature. Public distribution through Gatekeeper requires a Developer ID signature and Apple notarization.
-- On **Windows**, run the MSI for your CPU. It installs the application and adds a Start menu shortcut. CI installers are unsigned.
+A four-step set builder gives you control over the content, length, order and timing of your practice sessions.
 
-See the [distribution notes](docs/BINARY-DISTRIBUTION.md) for dependency and publication details.
+| Allocation mode | How it works |
+| :--- | :--- |
+| **Random** | Select from the eligible question pool. |
+| **Exam Blueprint** | Allocate questions using supported exam domain weightings. |
+| **Custom by Domain** | Specify the number of questions for each domain. |
+| **Custom by Module** | Specify question quotas for modules within their parent domains. |
 
-## Get started
+See requested, eligible, selected and excluded counts before saving a set. Expand the domain groups, adjust quotas and identify shortfalls without guessing. Allocation respects active filters and history settings, meeting exact custom quotas when a valid selection exists.
 
-1. On first launch, choose a database folder. **Use default** opens the normal local workspace. Use **Browse** to open an existing database or create a workspace elsewhere.
-2. Open **Import** to add your own questions or try the bundled practice questions. See the [supported import formats](docs/import.md).
-3. Open **Sets → Create set** to filter questions, set the order and timing, preview selections, and save the set.
-4. Start the set or open **Simulator → Test Settings** to choose a source. During the test you can pause, flag a question, or mark a suspected duplicate. Checking an unanswered question counts it as incorrect.
-5. Submit to open **Results**. Select an answer group to review individual questions, retry missed questions, or open **Analytics** for trends. Use the Analytics overflow menu for backup and restore.
+**Question diversity:** turn off *Allow similar-answer questions* to avoid redundant questions with equivalent answers and similar concepts. Unrelated questions that happen to share an answer remain eligible. Similarity detection is heuristic and may not identify every paraphrase.
 
-Question banks, notes, saved sets, and attempt histories stay in the selected database folder. Use `--choose-database` to switch folders and **Storage & diagnostics** to see the current database and log paths.
-Saved exam reviews are migrated locally to `reviews.sqlite3` and loaded on demand. The first migration keeps `library.json.pre-review-migration` as a rollback copy. Use the in-app backup export for a portable file with the full review history.
+> [!NOTE]
+> Built-in exam blueprint presets currently cover AWS CLF-C02 and SAA-C03 in the source. For other exams, use custom domain or module allocations.
 
-## Configure AI
+### 03 · Exam Simulator
 
-Open **AI** in the toolbar, select a provider, and choose a model or enter its identifier. Run **Test model** before using AI Studio or AI-assisted imports.
+Practice in a focused environment that adapts to your study session.
 
-| Provider | Configuration |
-| --- | --- |
-| Ollama | Start Ollama and install a chat model. Use `http://localhost:11434/v1` and the model name shown by Ollama. |
-| LM Studio | Load a chat model and start its local server. Use `http://localhost:1234/v1` and the loaded model identifier. |
-| OpenAI or Gemini | Choose the corresponding preset and supply your own API key and model identifier. |
-| Custom OpenAI-compatible server | Set the API base URL, model identifier, and key if required. Remote URLs require HTTPS. Plain HTTP is limited to loopback addresses. |
+- Timed or untimed sessions, configurable section timing and marking rules.
+- Single-answer and multiple-answer questions, true/false, numerical, fill-in and descriptive responses.
+- Pause and resume, question flags and a question navigation map.
+- Answer checking and suspected-duplicate marking during practice.
+- Scrollable long answers and responsive navigation controls.
 
-AI keys are held in memory for the current session. AI tools send the supplied prompt, selected question, or import content to the configured provider. Choose an offline import option for material you want to keep local.
+### 04 · Results, Analytics & Spaced Review
 
-## Build and develop
+Turn each attempt into a better-informed study session.
 
-fancy.ai uses Qt 6 and C++ for the backend, Qt Quick/QML and JavaScript for the interface and study logic, and CMake for builds. Install Qt **6.7 or newer**, including Qt Quick, Quick Controls, Quick Dialogs, Network, and the appropriate platform plugins. Install a C++ compiler, CMake **3.21 or newer**, and Ninja. On Arch Linux:
+- Review correct, incorrect and unanswered questions.
+- Retry missed questions and revisit answer explanations.
+- Explore score trends, activity and study progress.
+- Review flashcards and missed questions using SM-2 spaced repetition scheduling.
+- Export answer histories and back up your study workspace.
 
-```sh
-sudo pacman -S --needed base-devel cmake ninja sqlite qt6-declarative qt6-imageformats qt6-wayland
+![Exam results with score and answer breakdown](docs/screenshots/results.webp)
+
+### 05 · AI, when you want it
+
+Use optional AI assistance to draft questions, explain concepts, suggest grading and fill missing metadata. Generated questions are validated before they can enter your question bank.
+
+| Provider | Connection |
+| :--- | :--- |
+| **Ollama** | Local OpenAI-compatible endpoint |
+| **LM Studio** | Local OpenAI-compatible endpoint |
+| **OpenAI** | Provider API |
+| **Gemini** | Provider preset |
+| **Custom** | OpenAI-compatible API endpoint |
+
+No AI subscription is needed for the core question bank, set builder, simulator or results workflow.
+
+---
+
+## Downloads
+
+<div align="center">
+
+### Choose your platform
+
+[![Latest release](https://img.shields.io/badge/Download-Latest%20release-c5a7f2?style=for-the-badge&logo=github&logoColor=white)](https://github.com/devinty/fancy.ai/releases/latest)
+
+</div>
+
+The published **[v0.2.1 release](https://github.com/devinty/fancy.ai/releases/tag/v0.2.1)** includes these installers:
+
+| Platform | Architecture | Download |
+| :--- | :--- | :--- |
+| **Linux** | x86-64 | [AppImage](https://github.com/devinty/fancy.ai/releases/download/v0.2.1/fancy.ai-x86_64.AppImage) |
+| **Linux** | ARM64 | [AppImage](https://github.com/devinty/fancy.ai/releases/download/v0.2.1/fancy.ai-aarch64.AppImage) |
+| **macOS** | Universal 2 · Intel & Apple Silicon | [DMG](https://github.com/devinty/fancy.ai/releases/download/v0.2.1/fancy.ai-macos-universal.dmg) |
+| **Windows** | x64 | [MSI](https://github.com/devinty/fancy.ai/releases/download/v0.2.1/fancy.ai-windows-x64.msi) |
+| **Windows** | ARM64 | [MSI](https://github.com/devinty/fancy.ai/releases/download/v0.2.1/fancy.ai-windows-arm64.msi) |
+
+[SHA-256 checksums](https://github.com/devinty/fancy.ai/releases/download/v0.2.1/SHA256SUMS) · [All releases](https://github.com/devinty/fancy.ai/releases) · [Binary distribution notes](docs/BINARY-DISTRIBUTION.md)
+
+<details>
+<summary><b>Linux installation</b></summary>
+
+<br />
+
+Download the AppImage for your architecture, make it executable and launch it:
+
+```bash
+chmod +x fancy.ai-x86_64.AppImage
+./fancy.ai-x86_64.AppImage
+```
+
+For ARM64, substitute `fancy.ai-aarch64.AppImage`. These bundled AppImages include Qt and require glibc 2.41 or newer. If FUSE is unavailable:
+
+```bash
+./fancy.ai-x86_64.AppImage --appimage-extract-and-run
+```
+
+Verify the downloaded file against the release checksum in the download folder:
+
+```bash
+sha256sum --ignore-missing --check SHA256SUMS
+```
+
+</details>
+
+<details>
+<summary><b>macOS installation</b></summary>
+
+<br />
+
+Open the Universal 2 DMG and drag **fancy.ai** into Applications. The same package contains Intel and Apple Silicon binaries.
+
+The current CI build is ad hoc signed and not notarized. macOS Gatekeeper may restrict opening it. See the distribution notes for public signing and notarization requirements.
+
+</details>
+
+<details>
+<summary><b>Windows installation</b></summary>
+
+<br />
+
+Download and open the MSI for your CPU architecture. The installer deploys the application and adds a Start menu shortcut.
+
+Current CI installers are unsigned; Windows may display a security warning. Verify the installer checksum before installation.
+
+</details>
+
+## Getting started
+
+| Step | Action |
+| :---: | :--- |
+| **1** | **Choose a workspace.** Use the default local database folder or browse to an existing workspace. |
+| **2** | **Import questions.** Bring your own question bank or try the bundled synthetic practice examples. |
+| **3** | **Create a set.** Choose filters, allocation, question order, timing and marking rules. |
+| **4** | **Start practicing.** Open the Simulator and work through your set. |
+| **5** | **Review and improve.** Explore results, retry missed questions and track your progress. |
+
+<details>
+<summary><b>Example question bank — JSON</b></summary>
+
+<br />
+
+Save this original example as `questions.json` and import it into fancy.ai:
+
+```json
+{
+  "exam": "Computer Science Practice",
+  "questions": [
+    {
+      "id": "cs-001",
+      "section": "Data Structures",
+      "topic": "Queues",
+      "prompt": "Which principle describes the ordering of a queue?",
+      "choices": ["LIFO", "FIFO", "Random order", "Priority only"],
+      "correct": [1],
+      "difficulty": "Easy",
+      "tags": ["data structures"],
+      "explanation": "A standard queue follows first-in, first-out ordering."
+    }
+  ]
+}
+```
+
+Choice indices start at zero. For multiple correct choices, supply multiple indices. `section` represents the domain, while `topic` represents its module. Question files support up to 32 MiB; split larger banks into separate imports.
+
+For accepted aliases, response types, nested banks and answer-key formats, see the [complete import reference](docs/import.md).
+
+</details>
+
+## Your data, your control
+
+Core study features run offline. Question banks, notes, sets and attempt histories stay in your selected local database folder.
+
+- Exam review data is stored locally in `reviews.sqlite3` and loaded on demand.
+- Use the full backup export to move your library or preserve your progress.
+- Switch workspace folders with `--choose-database`.
+- Find storage paths and diagnostic information in **Support & reference**.
+
+AI is opt-in. When using AI features, the supplied content is sent to the provider you configure. Local providers can keep this workflow on your machine; remote providers have their own data policies. API keys are held in memory for the current session. Remote custom endpoints require HTTPS; plain HTTP is restricted to loopback addresses.
+
+<details>
+<summary><b>Configure an AI provider</b></summary>
+
+<br />
+
+Open **AI** in the toolbar, select your provider, enter the model identifier, and run **Test model**.
+
+| Provider | API base URL / configuration |
+| :--- | :--- |
+| Ollama | `http://localhost:11434/v1` |
+| LM Studio | `http://localhost:1234/v1` |
+| OpenAI / Gemini | Select the preset and supply your API key and model identifier. |
+| Custom | Enter your OpenAI-compatible endpoint, model and key if required. |
+
+Start your local model server before connecting. For material you do not want sent to an AI provider, use the offline import workflow.
+
+</details>
+
+---
+
+## Built with care
+
+<div align="center">
+
+[![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white)](https://isocpp.org/)
+[![Qt](https://img.shields.io/badge/Qt%20Quick%20%2F%20QML-41cd52?style=flat-square&logo=qt&logoColor=white)](https://www.qt.io/)
+[![JavaScript](https://img.shields.io/badge/JavaScript-f7df1e?style=flat-square&logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
+[![SQLite](https://img.shields.io/badge/SQLite-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://sqlite.org/)
+[![CMake](https://img.shields.io/badge/CMake-064f8c?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org/)
+
+</div>
+
+fancy.ai combines native Qt Quick components with a custom Material 3 Expressive-inspired visual language: rounded surfaces, a floating navigation island, coordinated motion and reusable design tokens. MUI informs component structure and interaction conventions; the application itself is not a React or Electron app.
+
+### Project structure
+
+```text
+fancy.ai/
+├── assets/             # Icons, fonts and visual assets
+├── docs/               # Documentation and screenshots
+├── packaging/          # Desktop installation recipes
+├── qml/
+│   ├── expressive/     # Shared UI components
+│   ├── logic/          # Practice, allocation and import logic
+│   └── screens/        # Application workspaces
+├── scripts/            # Build, packaging and smoke-test scripts
+├── src/                # C++ backend and storage
+├── tests/              # Regression tests
+└── CMakeLists.txt
+```
+
+## Build from source
+
+**Requirements:** Qt 6.7 or newer (Quick, Quick Controls, Quick Dialogs, Network and platform plugins), a C++ compiler, SQLite, CMake 3.21 or newer and Ninja.
+
+<details open>
+<summary><b>Linux · Arch Linux example</b></summary>
+
+<br />
+
+```bash
+sudo pacman -S --needed base-devel cmake ninja sqlite \
+  qt6-declarative qt6-imageformats qt6-wayland
+
+git clone https://github.com/devinty/fancy.ai.git
+cd fancy.ai
+
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
+
 ./build/fancy.ai
 ```
 
-`ctest` includes an isolated offscreen startup check and study logic tests for import, scoring, and answer reveal. `cmake --install build --prefix ~/.local` installs the binary, desktop entry, and icon without a system-wide package.
+To install into your local user prefix:
 
-| Directory | Purpose |
-| --- | --- |
-| `src/` | Qt entry point, database, diagnostics, and AI networking |
-| `qml/screens/` and `qml/expressive/` | Workspaces and reusable Material 3 Expressive controls |
-| `qml/logic/` | Import, practice rules, and answer history |
-| `tests/` | Scoring and import checks |
-| `packaging/` and `scripts/` | Desktop package recipes and build scripts |
+```bash
+cmake --install build --prefix ~/.local
+```
 
-GitHub Actions runs the test suite and smoke-tests the packaged executable on each build runner. The workflow uploads AppImages, a DMG, and MSIs as build artifacts. For local AppImage packaging, use [the packaging script](scripts/build-appimage.py) with the Qt installation used for the build, a verified AppImage tool, and the matching runtime.
+</details>
 
-## Contributing and license
+See the [desktop packaging workflow](.github/workflows/packages.yml) and [distribution documentation](docs/BINARY-DISTRIBUTION.md) for platform-specific builds and packaging.
 
-Open an issue with reproduction steps or submit a focused pull request. Include test results and screenshots for UI changes. Use original synthetic examples in bug reports and tests, and keep API keys, study databases, exports, and third-party question banks out of commits.
+### Quality and verification
 
-The original application source and demo content are licensed under [MIT](LICENSE). [Cascadia Mono](assets/fonts/CascadiaMono-OFL.txt) and [Pixelify Sans](assets/fonts/PixelifySans-OFL.txt) retain their SIL Open Font Licenses. Qt and other runtime dependencies retain their own licenses.
+The regression suite covers startup, the component gallery, study logic, spaced review, exam rules, bulk editing, set allocation and review storage.
+
+The v0.2.1 release completed all eight tests on each of its five platform build jobs, with packaged application smoke checks. See the [release build results](https://github.com/devinty/fancy.ai/actions/runs/48835714590) for details. The live build badge above reflects ongoing workflow status, which may differ from the published release.
+
+| Technical documentation | Description |
+| :--- | :--- |
+| [Import reference](docs/import.md) | File formats, metadata and question types |
+| [Design compliance](docs/MUI-COMPLIANCE.md) | Component conventions and intentional design adaptations |
+| [Memory audit](docs/MEMORY-AUDIT.md) | Resource usage and optimization notes |
+| [Performance audit](docs/PERFORMANCE-AUDIT.md) | Runtime performance investigation |
+| [Binary distribution](docs/BINARY-DISTRIBUTION.md) | Packaging, requirements and distribution considerations |
+
+## Contributing
+
+Suggestions, bug reports and focused pull requests are welcome.
+
+- [Report a bug or request a feature](https://github.com/devinty/fancy.ai/issues/new)
+- Include your platform, application version, reproduction steps and screenshots for visual issues.
+- Run the tests before submitting code changes.
+- Use original synthetic examples, and keep API keys, personal databases, exports and third-party question banks out of commits.
+
+## License
+
+The original application source and bundled demo content are available under the [MIT License](LICENSE). Cascadia Mono and Pixelify Sans retain their respective SIL Open Font Licenses ([Cascadia Mono](assets/fonts/CascadiaMono-OFL.txt) · [Pixelify Sans](assets/fonts/PixelifySans-OFL.txt)). Qt and other dependencies retain their own licenses.
+
+---
+
+<div align="center">
+
+  <img src="assets/icons/fancy.ai-logo.png" width="54" alt="fancy.ai" />
+
+  **Make every practice session count.**
+
+  If fancy.ai helps you study, consider [starring the project](https://github.com/devinty/fancy.ai).
+
+  [Download](https://github.com/devinty/fancy.ai/releases/latest) · [Source](https://github.com/devinty/fancy.ai) · [Issues](https://github.com/devinty/fancy.ai/issues)
+
+</div>
