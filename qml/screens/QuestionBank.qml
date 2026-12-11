@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "Practice.js" as Practice
+import "Classification.mjs" as Classification
 import "Import.js" as Import
 
 Item {
@@ -93,8 +94,12 @@ Item {
     property var selectedOptions: []
     readonly property var types: ["", "single", "multi", "fill", "numerical", "descriptive"]
     readonly property var sourceSet: controller.savedSets[setPicker.currentIndex]
+    readonly property var modulePair: topicFilter.currentIndex > 0 && topicFilter.model[topicFilter.currentIndex]?.key
+        ? JSON.parse(topicFilter.model[topicFilter.currentIndex].key) : []
+    readonly property var classificationQuestions: examFilter.value
+        ? questions.filter(question => question.exam === examFilter.value) : questions
     readonly property var filters: ({
-        query: search.text, key: keyFilter.currentIndex, section: sectionFilter.value, topic: topicFilter.value,
+        query: search.text, key: keyFilter.currentIndex, section: sectionFilter.value, topic: modulePair[1] || "", moduleDomain: modulePair[0], hasModule: modulePair.length === 2,
         difficulty: difficultyFilter.value, type: types[typeFilter.currentIndex] || "", exam: examFilter.value,
         tag: tagFilter.value, scope, limitSource: setScope, sourceIds: sourceSet?.ids || []
     })
@@ -663,8 +668,9 @@ Item {
                             Muted {
                                 id: breadcrumbLabel
                                 Layout.fillWidth: true
-                                elide: Text.ElideRight
-                                text: [screen.entry?.exam, screen.entry?.section, screen.entry?.topic].filter(Boolean).join("  ›  ")
+                                wrapMode: Text.Wrap
+                                text: screen.entry ? [screen.entry.exam, screen.entry.section || "Unassigned domain",
+                                                       screen.entry.topic || "Unassigned module"].filter(Boolean).join("  ›  ") : ""
                             }
                             Badge {
                                 visible: !!screen.entry && reader.width > 510
@@ -694,6 +700,13 @@ Item {
                                 label: ""
                                 onClicked: actions.open()
                             }
+                        }
+                        Muted {
+                            Layout.fillWidth: true
+                            visible: !!screen.entry && Classification.needsReview(screen.entry.section, screen.entry.topic)
+                            text: "Review classification. The saved domain or module label may be in the wrong field."
+                            color: Theme.dashboardPending
+                            wrapMode: Text.Wrap
                         }
                         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: screen.edge; opacity: 0.5 }
 
@@ -1141,9 +1154,26 @@ Item {
                     rowSpacing: 8
                     Filter { id: orderSelect; title: "Question order"; model: Practice.questionOrderLabels }
                     Filter { id: keyFilter; title: "Answer status"; model: ["All questions", "With answer keys", "Missing answer keys", "Mastered"] }
-                    Filter { id: examFilter; title: "Exam"; model: ["All exams"].concat(Practice.fieldValues(screen.questions, "exam")) }
-                    Filter { id: sectionFilter; title: "Section"; model: ["All sections"].concat(Practice.fieldValues(screen.questions, "section")) }
-                    Filter { id: topicFilter; title: "Topic"; model: ["All topics"].concat(Practice.fieldValues(screen.questions, "topic")) }
+                    Filter {
+                        id: examFilter
+                        title: "Exam"
+                        model: ["All exams"].concat(Practice.fieldValues(screen.questions, "exam"))
+                        onActivated: { sectionFilter.currentIndex = 0; topicFilter.currentIndex = 0 }
+                    }
+                    Filter {
+                        id: sectionFilter
+                        title: "Domain"
+                        model: ["All domains"].concat(Practice.fieldValues(screen.classificationQuestions, "section"))
+                        onActivated: topicFilter.currentIndex = 0
+                    }
+                    Filter {
+                        id: topicFilter
+                        title: "Module"
+                        textRole: "label"
+                        model: [{label: "All modules", key: ""}].concat(Classification.moduleKeys(
+                            sectionFilter.value ? screen.classificationQuestions.filter(question => question.section === sectionFilter.value)
+                                : screen.classificationQuestions).map(key => ({label: Classification.moduleLabel(key), key})))
+                    }
                     Filter { id: difficultyFilter; title: "Difficulty"; model: ["All difficulties"].concat(Practice.fieldValues(screen.questions, "difficulty")) }
                     Filter { id: typeFilter; title: "Question type"; model: ["Any question type", "Single choice", "Multiple select", "Fill in the blank", "Numerical", "Descriptive"] }
                     Filter { id: tagFilter; title: "Tag"; model: ["All tags"].concat(Practice.tagValues(screen.questions)) }
