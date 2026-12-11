@@ -102,13 +102,17 @@ jobs:
           resources="$app/Contents/Resources"
           mkdir -p "$resources/licenses" dist
           cp LICENSE assets/fonts/*-OFL.txt docs/BINARY-DISTRIBUTION.md "$resources/licenses/"
+          # The app links SQLite directly. Qt SQL drivers bring unused external dependencies.
+          if [[ -d "$QT_ROOT_DIR/plugins/sqldrivers" ]]; then
+            mv "$QT_ROOT_DIR/plugins/sqldrivers" "$RUNNER_TEMP/unused-qt-sqldrivers"
+          fi
           macdeployqt "$app" "-qmldir=$PWD/qml" -always-overwrite -codesign=-
           while IFS= read -r -d '' item; do
             if file -b "$item" | grep -q Mach-O; then
-              lipo -verify_arch x86_64 arm64 "$item"
+              lipo "$item" -verify_arch x86_64 arm64
             fi
           done < <(find "$app" -type f -print0)
-          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/fancy.ai"
+          lipo "$app/Contents/MacOS/fancy.ai" -verify_arch x86_64 arm64
           codesign --verify --deep --strict "$app"
           ln -s /Applications build/dmg/Applications
           dmg="$PWD/dist/fancy.ai-macos-universal.dmg"
@@ -117,6 +121,7 @@ jobs:
           mount=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
+          unset QT_PLUGIN_PATH QML_IMPORT_PATH QML2_IMPORT_PATH
           python3 scripts/smoke-test.py --platform cocoa "$mount/fancy.ai.app/Contents/MacOS/fancy.ai"
           (cd dist && shasum -a 256 -- *.dmg > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
