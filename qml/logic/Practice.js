@@ -1,5 +1,6 @@
 .pragma library
 .import "Import.js" as QuestionImport
+.import "SetSelection.mjs" as SetSelection
 
 function keyed(question) {
     return question.correct.length > 0 && (!question.choices.length || question.correct.every(index =>
@@ -63,34 +64,8 @@ var questionOrderLabels = ["Default order", "Difficulty (easy first)", "Difficul
 var questionOrderKeys = ["default", "difficulty-asc", "difficulty-desc", "alphabetical"]
 
 function orderQuestions(questions, order) {
-    switch (order) {
-    case "alphabetical":
-        return questions.map(question => ({
-            question,
-            text: (question.prompt || "").trim().toLocaleLowerCase()
-        })).sort((a, b) => {
-            if (!a.text || !b.text)
-                return Number(!a.text) - Number(!b.text)
-            return a.text.localeCompare(b.text)
-        }).map(entry => entry.question)
-    case "difficulty-asc":
-    case "difficulty-desc":
-        return sortByDifficulty(questions, order === "difficulty-desc")
-    default:
-        return questions
-    }
-}
-
-function sortByDifficulty(questions, hardestFirst) {
-    const levels = QuestionImport.difficultyLevels
-    return questions.map(question => ({
-        question,
-        rank: levels.indexOf(QuestionImport.difficultyName(question.difficulty))
-    })).sort((a, b) => {
-        if (a.rank < 0 || b.rank < 0)
-            return Number(a.rank < 0) - Number(b.rank < 0)
-        return hardestFirst ? b.rank - a.rank : a.rank - b.rank
-    }).map(entry => entry.question)
+    return SetSelection.orderQuestions(questions, order, question =>
+        QuestionImport.difficultyLevels.indexOf(QuestionImport.difficultyName(question.difficulty)))
 }
 
 function tagValues(questions) {
@@ -102,38 +77,6 @@ function tagValues(questions) {
         }
     }
     return Array.from(tags.values()).sort()
-}
-
-function choiceCounts(questions) {
-    return { single: questions.filter(question => question.choices.length && question.correct.length === 1).length,
-             multi: questions.filter(question => question.choices.length && question.correct.length > 1).length }
-}
-
-function previewSet(questions, count, mixed, seed) {
-    const ordered = questions.slice()
-    if (seed !== null) {
-        for (let i = ordered.length - 1; i > 0; --i) {
-            seed = (seed * 16807) % 2147483647 || 1
-            const j = seed % (i + 1)
-            const item = ordered[i]
-            ordered[i] = ordered[j]
-            ordered[j] = item
-        }
-    }
-    if (!mixed)
-        return ordered.slice(0, count)
-
-    const single = ordered.find(question => question.choices.length && question.correct.length === 1)
-    const multi = ordered.find(question => question.choices.length && question.correct.length > 1)
-    if (count < 2 || !single || !multi)
-        return []
-    const selected = new Set([single, multi])
-    for (const question of ordered) {
-        if (selected.size >= count)
-            break
-        selected.add(question)
-    }
-    return ordered.filter(question => selected.has(question))
 }
 
 function result(question, selection, grade, checked = false) {
