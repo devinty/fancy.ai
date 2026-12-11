@@ -88,6 +88,8 @@ set(fancy_qml_files
     qml/logic/IconPaths.js
     qml/logic/Import.js
     qml/logic/Practice.js
+    qml/logic/SetAllocation.mjs
+    qml/logic/SetSelection.mjs
     qml/logic/SpacedReview.js
     qml/logic/SectionTiming.js
     qml/logic/BulkEdit.js
@@ -112,11 +114,13 @@ foreach(source IN LISTS fancy_font_files)
     set_source_files_properties("${source}" PROPERTIES QT_RESOURCE_ALIAS "fonts/${font_file}")
 endforeach()
 
+set_source_files_properties(qml/logic/SetAllocationWorker.mjs PROPERTIES QT_RESOURCE_ALIAS "SetAllocationWorker.mjs")
+
 qt_add_qml_module(mockroom
     ${fancy_qml_scan_option}
     URI FancyAi
     QML_FILES ${fancy_qml_files}
-    RESOURCES ${fancy_font_files}
+    RESOURCES ${fancy_font_files} qml/logic/SetAllocationWorker.mjs
 )
 target_link_libraries(mockroom PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network SQLite::SQLite3)
 
@@ -131,7 +135,7 @@ if(BUILD_TESTING)
     add_executable(study-logic-test tests/study-logic.cpp)
     target_link_libraries(study-logic-test PRIVATE Qt6::Qml)
     add_test(NAME study_logic COMMAND study-logic-test "${CMAKE_CURRENT_SOURCE_DIR}/qml/logic")
-    foreach(group IN ITEMS spaced_review exam_rules bulk_edit)
+    foreach(group IN ITEMS spaced_review exam_rules bulk_edit set_allocation)
         add_test(NAME ${group} COMMAND study-logic-test "${CMAKE_CURRENT_SOURCE_DIR}/qml/logic" ${group})
     endforeach()
     add_executable(review-storage-test tests/review-storage.cpp src/Backend.cpp src/Backend.h)
@@ -139,5 +143,5 @@ if(BUILD_TESTING)
     qt_add_resources(review-storage-test import_test_assets PREFIX "/qt/qml/FancyAi"
         BASE "qml/logic" FILES "qml/logic/Import.js")
     add_test(NAME review_storage COMMAND review-storage-test)
-    set_tests_properties(startup component_gallery study_logic review_storage spaced_review exam_rules bulk_edit PROPERTIES TIMEOUT 20)
+    set_tests_properties(startup component_gallery study_logic review_storage spaced_review exam_rules bulk_edit set_allocation PROPERTIES TIMEOUT 20)
 endif()
