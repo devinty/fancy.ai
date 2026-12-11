@@ -1,0 +1,216 @@
+name: Desktop packages
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: '6.10.3'
+
+jobs:
+  linux:
+    name: Linux AppImage (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            tool_sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+            runtime_sha256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            tool_sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+            runtime_sha256: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git g++ cmake ninja-build python3 desktop-file-utils \
+            libsqlite3-dev libgl-dev libegl-dev libssl3t64 qtpaths6 qt6-base-dev qt6-declarative-dev \
+            qt6-qpa-plugins qt6-wayland qt6-image-formats-plugins qt6-svg-plugins \
+            qml6-module-qml qml6-module-qtcore qml6-module-qtqml qml6-module-qtqml-models \
+            qml6-module-qtqml-workerscript qml6-module-qtquick qml6-module-qtquick-controls \
+            qml6-module-qtquick-dialogs qml6-module-qtquick-effects qml6-module-qtquick-layouts \
+            qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qtquick-window \
+            qml6-module-qt-labs-folderlistmodel
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          desktop-file-validate packaging/fancy.ai.desktop
+      - name: Package and smoke-test AppImage
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          TOOL_SHA256: ${{ matrix.tool_sha256 }}
+          RUNTIME_SHA256: ${{ matrix.runtime_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$TARGET_ARCH"
+          mkdir -p build/tools dist
+          curl -fsSL --retry 3 "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$TARGET_ARCH.AppImage" -o build/tools/appimagetool
+          curl -fsSL --retry 3 "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$TARGET_ARCH" -o build/tools/runtime
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE -o build/tools/runtime-LICENSE
+          printf '%s  %s\n' "$TOOL_SHA256" build/tools/appimagetool "$RUNTIME_SHA256" build/tools/runtime | sha256sum --check
+          chmod +x build/tools/appimagetool
+          python3 scripts/build-appimage.py --qtpaths qtpaths6 --arch "$TARGET_ARCH" \
+            --appimagetool build/tools/appimagetool --runtime build/tools/runtime --runtime-license build/tools/runtime-LICENSE
+          APPIMAGE_EXTRACT_AND_RUN=1 bash scripts/smoke-test.sh "build/fancy.ai-$TARGET_ARCH.AppImage"
+          cp "build/fancy.ai-$TARGET_ARCH.AppImage" dist/
+          (cd dist && sha256sum -- *.AppImage > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fancy-ai-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal DMG
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: clang_64
+          modules: qtimageformats
+      - name: Build and test Universal 2 app
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64'
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Deploy, verify architectures, and create DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --install build --prefix "$PWD/build/dmg"
+          app="$PWD/build/dmg/fancy.ai.app"
+          resources="$app/Contents/Resources"
+          mkdir -p "$resources/licenses" dist
+          cp LICENSE assets/fonts/*-OFL.txt docs/BINARY-DISTRIBUTION.md "$resources/licenses/"
+          macdeployqt "$app" "-qmldir=$PWD/qml" -always-overwrite -no-codesign
+          while IFS= read -r -d '' item; do
+            if file -b "$item" | grep -q Mach-O; then
+              lipo -verify_arch x86_64 arm64 "$item"
+            fi
+          done < <(find "$app" -type f -print0)
+          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/fancy.ai"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ln -s /Applications build/dmg/Applications
+          dmg="$PWD/dist/fancy.ai-macos-universal.dmg"
+          hdiutil create -volname fancy.ai -srcfolder build/dmg -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          python3 scripts/smoke-test.py "$mount/fancy.ai.app/Contents/MacOS/fancy.ai"
+          (cd dist && shasum -a 256 -- *.dmg > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fancy-ai-macos-universal
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    name: Windows MSI (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: x64
+            host: windows
+            qt_arch: win64_msvc2022_64
+            platform: x64
+          - runner: windows-11-arm
+            arch: arm64
+            host: windows_arm64
+            qt_arch: win64_msvc2022_arm64
+            platform: ARM64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.host }}
+          arch: ${{ matrix.qt_arch }}
+          modules: qtimageformats
+      - name: Build and test
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/fetch-sqlite.py build/sqlite
+          cmake -S . -B build -G 'Visual Studio 17 2022' -A $env:PLATFORM "-DFANCY_SQLITE_AMALGAMATION=$PWD/build/sqlite"
+          cmake --build build --config Release
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Deploy and package MSI
+        shell: pwsh
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = "$PWD/build/msi"
+          cmake --install build --config Release --prefix $stage
+          New-Item -ItemType Directory -Path dist, "$stage/licenses" -Force | Out-Null
+          Copy-Item LICENSE, assets/fonts/*-OFL.txt, docs/BINARY-DISTRIBUTION.md "$stage/licenses"
+          $exe = "$stage/fancy.ai.exe"
+          windeployqt --release --qmldir "$PWD/qml" --no-translations --no-compiler-runtime $exe
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+            Where-Object { $_.Parent.Name -eq $env:TARGET_ARCH } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw "Visual C++ runtime files for $env:TARGET_ARCH were not found" }
+          Copy-Item "$($crt.FullName)/*.dll" $stage
+
+          # Check the PE header even on Windows ARM where x64 can run under emulation.
+          $expected = if ($env:TARGET_ARCH -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          foreach ($nativeFile in @($exe, "$stage/Qt6Core.dll", "$stage/vcruntime140.dll")) {
+            $bytes = [IO.File]::ReadAllBytes($nativeFile)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+            $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+            if ($machine -ne $expected) { throw "Incorrect Windows architecture for ${nativeFile}: $machine" }
+          }
+
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(FancyAi VERSION ([0-9.]+)').Groups[1].Value
+          if (-not $version) { throw 'Could not read the application version' }
+          dotnet tool install wix --version 5.0.2 --tool-path "$PWD/build/tools"
+          $msi = "$PWD/dist/fancy.ai-windows-$env:TARGET_ARCH.msi"
+          & "$PWD/build/tools/wix.exe" build packaging/fancy.ai.wxs -arch $env:TARGET_ARCH -d "Stage=$stage" -d "Version=$version" -out $msi
+
+          $extract = "$PWD/build/msi-check"
+          $arguments = '/a "{0}" /qn TARGETDIR="{1}"' -f $msi, $extract
+          $result = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "MSI extraction failed: $($result.ExitCode)" }
+          $installed = @(Get-ChildItem $extract -Filter fancy.ai.exe -Recurse)
+          if ($installed.Count -ne 1) { throw 'Expected one application executable in the extracted MSI' }
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and $_ -notlike "$env:QT_ROOT_DIR*" }) -join ';'
+          Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
+          python scripts/smoke-test.py $installed[0].FullName
+          $checksum = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLowerInvariant()
+          "$checksum  $(Split-Path -Leaf $msi)" | Set-Content -Encoding ascii dist/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fancy-ai-windows-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error

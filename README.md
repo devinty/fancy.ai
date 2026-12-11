@@ -18,25 +18,21 @@
 | --- | --- |
 | ![Question bank with sample question](docs/screenshots/question-bank.webp) | ![Completed test with score and answer breakdown](docs/screenshots/results.webp) |
 
-## Install on Linux
+## Desktop packages
 
-Download a package and `SHA256SUMS` from the repository’s **Releases** page when a release is available. Run `sha256sum --ignore-missing --check SHA256SUMS` in the download folder before installing.
+The **Desktop packages** GitHub Actions workflow builds these files. Download the artifact and its `SHA256SUMS` from a successful run.
 
-**AppImage** for x86-64 Arch Linux. This edition uses the system Qt libraries and plugins, so install them first.
+| Platform | Files | Architecture |
+| --- | --- | --- |
+| Linux | `fancy.ai-x86_64.AppImage`, `fancy.ai-aarch64.AppImage` | Select x64 or ARM64 |
+| macOS | `fancy.ai-macos-universal.dmg` | One Universal 2 app for Intel and Apple Silicon |
+| Windows | `fancy.ai-windows-x64.msi`, `fancy.ai-windows-arm64.msi` | Select x64 or ARM64 |
 
-```sh
-sudo pacman -S --needed sqlite qt6-declarative qt6-imageformats qt6-wayland
-chmod +x fancy.ai-x86_64-system-qt.AppImage
-./fancy.ai-x86_64-system-qt.AppImage
-```
+- On **Linux**, mark the AppImage executable and open it. Use `--appimage-extract-and-run` if FUSE is unavailable. The bundled build targets Debian 13-era Linux with glibc 2.41 or newer and includes Qt.
+- On **macOS**, open the DMG and drag **fancy.ai** to Applications. CI uses an ad hoc signature. Public distribution through Gatekeeper requires a Developer ID signature and Apple notarization.
+- On **Windows**, run the MSI for your CPU. It installs the application and adds a Start menu shortcut. CI installers are unsigned.
 
-If FUSE is unavailable, run `./fancy.ai-x86_64-system-qt.AppImage --appimage-extract-and-run`.
-
-**Arch Linux** users can install the x86-64 package with system Qt:
-
-```sh
-sudo pacman -U ./fancy-ai-0.2.0-1-x86_64.pkg.tar.zst
-```
+See the [distribution notes](docs/BINARY-DISTRIBUTION.md) for dependency and publication details.
 
 ## Get started
 
@@ -64,7 +60,7 @@ AI keys are held in memory for the current session. AI tools send the supplied p
 
 ## Build and develop
 
-fancy.ai uses Qt 6 and C++ for the backend, Qt Quick/QML and JavaScript for the interface and study logic, and CMake for builds. Linux is the tested platform. Install Qt **6.7 or newer**, including Qt Quick, Quick Controls, Quick Dialogs, Network, and the appropriate platform plugins. Install a C++ compiler, CMake **3.21 or newer**, and Ninja. On Arch Linux:
+fancy.ai uses Qt 6 and C++ for the backend, Qt Quick/QML and JavaScript for the interface and study logic, and CMake for builds. Install Qt **6.7 or newer**, including Qt Quick, Quick Controls, Quick Dialogs, Network, and the appropriate platform plugins. Install a C++ compiler, CMake **3.21 or newer**, and Ninja. On Arch Linux:
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja sqlite qt6-declarative qt6-imageformats qt6-wayland
@@ -82,9 +78,9 @@ ctest --test-dir build --output-on-failure
 | `qml/screens/` and `qml/expressive/` | Workspaces and reusable Material 3 Expressive controls |
 | `qml/logic/` | Import, practice rules, and answer history |
 | `tests/` | Scoring and import checks |
-| `packaging/` and `scripts/` | Linux package recipes and build scripts |
+| `packaging/` and `scripts/` | Desktop package recipes and build scripts |
 
-GitHub Actions builds, tests, and packages Arch Linux artifacts. Maintainers can start an AppImage packaging run manually after reviewing redistribution requirements. For local AppImage packaging, use [the packaging script](scripts/build-appimage.py) with the same Qt installation used for the build, a verified AppImage tool, and the matching runtime. See [binary distribution notes](docs/BINARY-DISTRIBUTION.md) before redistributing bundled dependencies.
+GitHub Actions runs the test suite and smoke-tests the packaged executable on each build runner. The workflow uploads AppImages, a DMG, and MSIs as build artifacts. For local AppImage packaging, use [the packaging script](scripts/build-appimage.py) with the Qt installation used for the build, a verified AppImage tool, and the matching runtime.
 
 ## Contributing and license
 

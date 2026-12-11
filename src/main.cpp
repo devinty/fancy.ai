@@ -8,6 +8,7 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QSysInfo>
+#include <QSettings>
 #include <cstring>
 
 int main(int argc, char *argv[])
@@ -31,6 +32,16 @@ int main(int argc, char *argv[])
         } else if (std::strcmp(argv[i], "--alignment-debug") == 0) {
             alignmentDebug = true;
         }
+    }
+    const auto smokeDirectory = qEnvironmentVariable("FANCY_SMOKE_DIRECTORY");
+    if (smokeTest && !smokeDirectory.isEmpty()) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, smokeDirectory);
+        QSettings settings;
+        settings.setValue("storage/databaseFolder", smokeDirectory + "/database");
+        settings.sync();
+        if (settings.status() != QSettings::NoError)
+            return 1;
     }
     const auto logPath = startDiagnostics();
     qInfo() << "Starting fancy.ai" << QSysInfo::prettyProductName() << QSysInfo::currentCpuArchitecture()

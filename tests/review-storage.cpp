@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QEventLoop>
 #include <QTimer>
 #include <QJsonDocument>
@@ -25,7 +26,8 @@ int main(int argc, char **argv)
     QTemporaryDir directory;
     if (!directory.isValid())
         return fail(1, "Could not create the temporary test directory.");
-    qputenv("XDG_CONFIG_HOME", directory.filePath("config").toUtf8());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.filePath("config"));
 
     Backend backend;
     const auto openError = backend.openDatabase(QUrl::fromLocalFile(directory.path()));
@@ -73,17 +75,23 @@ int main(int argc, char **argv)
     QFile rollback(path + ".pre-review-migration");
     if (reference.isEmpty() || !rollback.open(QIODevice::ReadOnly) || rollback.readAll() != bytes)
         return fail(4, "Migration did not preserve the original library bytes or produce a review reference.");
+    rollback.close();
+#ifdef Q_OS_UNIX
+    // On Windows Qt's permission bits do not represent native ACLs.
     const auto publicPermissions = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
         | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
     for (const auto &name : {"library.json", "library.json.pre-review-migration", "reviews.sqlite3"}) {
         if (QFileInfo(directory.filePath(name)).permissions() & publicPermissions)
             return fail(18, QString("%1 has group or other permission bits.").arg(name));
     }
+#endif
     const auto privateExport = QUrl::fromLocalFile(directory.filePath("synthetic-backup.json"));
     if (!backend.exportFile(privateExport, "{}"))
         return fail(19, "Could not write the export fixture.");
+#ifdef Q_OS_UNIX
     if (QFileInfo(privateExport.toLocalFile()).permissions() & publicPermissions)
         return fail(19, "The export has group or other permission bits.");
+#endif
 
     if (digest(backend.loadReview(reference)) != review || digest(backend.expandReviews(migrated)) != original)
         return fail(5, "Archived review or expanded library did not match the source.");

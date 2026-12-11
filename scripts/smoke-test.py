@@ -1,0 +1,38 @@
+"""Launch the native binary with an isolated database and inspect its startup log."""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def main():
+    program = Path(sys.argv[1]).resolve()
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+                   FANCY_SMOKE_DIRECTORY=directory, XDG_RUNTIME_DIR=str(runtime),
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+        try:
+            result = subprocess.run([str(program), "--smoke-test", *sys.argv[2:]], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, encoding="utf-8", errors="replace", timeout=15)
+        except subprocess.TimeoutExpired as error:
+            print("Startup smoke test timed out.", file=sys.stderr)
+            print((error.output or b"").decode("utf-8", errors="replace"), file=sys.stderr)
+            return 1
+        if (result.returncode or "Main window loaded" not in result.stdout
+                or re.search(r"failed to load component|TypeError|ReferenceError|binding loop|cannot assign"
+                             r"|required property.*not", result.stdout, re.IGNORECASE)):
+            print(result.stdout, file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

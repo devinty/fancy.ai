@@ -1,0 +1,29 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="fancy.ai" Manufacturer="fancy.ai" Version="$(var.Version)"
+           UpgradeCode="DC372B76-26AF-4B7F-9D49-EBA2E9071DD4" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of fancy.ai is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="fancy.ai">
+        <Component Id="Application" Guid="*">
+          <File Id="FancyExecutable" Source="$(var.Stage)\fancy.ai.exe" KeyPath="yes">
+            <Shortcut Id="StartMenuEntry" Directory="ProgramMenuFolder" Name="fancy.ai"
+                      WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main" Title="fancy.ai" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentGroupRef Id="RuntimeFiles" />
+    </Feature>
+  </Package>
+  <Fragment>
+    <ComponentGroup Id="RuntimeFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.Stage)\**">
+        <Exclude Files="$(var.Stage)\fancy.ai.exe" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 QML_MODULES = (
     "QML", "QtCore", "QtQml", "QtQuick/Controls", "QtQuick/Dialogs", "QtQuick/Effects",
     "QtQuick/Layouts", "QtQuick/Shapes", "QtQuick/Templates", "QtQuick/Window", "Qt/labs/folderlistmodel",
-    "Qt/labs/platform", "Qt/labs/settings",
 )
+OPTIONAL_QML_MODULES = ("QtQuick/NativeStyle", "Qt/labs/platform", "Qt/labs/settings")
 PLUGINS = {
     "platforms": ("libqxcb.so", "libqwayland.so", "libqwayland-egl.so", "libqwayland-generic.so",
                   "libqoffscreen.so", "libqminimal.so"),
@@ -61,21 +61,36 @@ def include_notices(usr, files):
     shutil.copy2(ROOT / "LICENSE", license_dir / "fancy-ai/LICENSE")
     for notice in (ROOT / "assets/fonts").glob("*-OFL.txt"):
         shutil.copy2(notice, license_dir / "fancy-ai" / notice.name)
-    if shutil.which("pacman") is None:
-        raise RuntimeError("The AppImage packager needs Arch Linux package metadata for runtime notices")
-    owners = subprocess.check_output(["pacman", "-Qoq", *map(str, sorted(files))], text=True)
-    packages = sorted(set(owners.splitlines()))
-    metadata = subprocess.check_output(["pacman", "-Qi", *packages], text=True)
+    if shutil.which("pacman"):
+        owners = subprocess.check_output(["pacman", "-Qoq", *map(str, sorted(files))], text=True)
+        packages = sorted(set(owners.splitlines()))
+        metadata = subprocess.check_output(["pacman", "-Qi", *packages], text=True)
+        shared = Path("/usr/share/licenses")
+        if (shared / "spdx").is_dir():
+            shutil.copytree(shared / "spdx", license_dir / "spdx")
+        for package in packages:
+            if (shared / package).is_dir():
+                shutil.copytree(shared / package, license_dir / package)
+    elif shutil.which("dpkg-query"):
+        paths = sorted({str(file.resolve()) for file in files})
+        owners = subprocess.check_output(["dpkg-query", "--search", *paths], text=True)
+        packages = sorted({owner for line in owners.splitlines()
+                           for owner in line.split(": ", 1)[0].split(", ")})
+        fields = r"${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\t${Homepage}\n"
+        metadata = subprocess.check_output(["dpkg-query", "-W", "-f=" + fields, *packages], text=True)
+        for package in sorted({package.split(":")[0] for package in packages}):
+            copyright_file = Path("/usr/share/doc") / package / "copyright"
+            target = license_dir / package
+            target.mkdir(exist_ok=True)
+            shutil.copy2(copyright_file, target / "copyright")
+        shutil.copytree("/usr/share/common-licenses", license_dir / "common-licenses")
+    else:
+        raise RuntimeError("Install pacman or dpkg-query to generate bundled runtime notices")
+
     directory = usr / "share/doc/fancy-ai"
     directory.mkdir(parents=True)
     (directory / "runtime-packages.txt").write_text(metadata, encoding="utf-8")
     shutil.copy2(ROOT / "docs/BINARY-DISTRIBUTION.md", directory)
-    shared = Path("/usr/share/licenses")
-    if (shared / "spdx").is_dir():
-        shutil.copytree(shared / "spdx", license_dir / "spdx")
-    for package in packages:
-        if (shared / package).is_dir():
-            shutil.copytree(shared / package, license_dir / package)
 
 
 def make_appdir(appdir, executable, qtpaths):
@@ -95,9 +110,11 @@ def make_appdir(appdir, executable, qtpaths):
             shutil.copy2(file, qtquick / file.name)
             sources.add(file)
 
-    for name in QML_MODULES:
+    for name in (*QML_MODULES, *OPTIONAL_QML_MODULES):
         source = qml_source / name
         if not source.is_dir():
+            if name in OPTIONAL_QML_MODULES:
+                continue
             raise RuntimeError(f"Required Qt QML directory is missing: {source}")
         shutil.copytree(source, usr / "qml" / name, ignore=shutil.ignore_patterns("designer", "*.a", "*.prl"))
         sources.update(file for file in source.rglob("qmldir"))
@@ -198,6 +215,8 @@ def main():
             make_system_appdir(appdir, executable, options.runtime_license)
         else:
             make_appdir(appdir, executable, options.qtpaths)
+            if options.runtime_license:
+                shutil.copy2(options.runtime_license, appdir / "usr/share/licenses/fancy-ai/AppImage-runtime.txt")
         variant = "-system-qt" if options.system_qt else ""
         candidate = stage / f"fancy.ai-{options.arch}{variant}.AppImage"
         subprocess.run([*command, "--no-appstream", "--runtime-file", str(runtime),

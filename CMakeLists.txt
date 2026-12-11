@@ -1,11 +1,19 @@
 cmake_minimum_required(VERSION 3.21)
-project(FancyAi VERSION 0.2.0 LANGUAGES CXX)
+project(FancyAi VERSION 0.2.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CTest)
 
 find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2 Network)
-find_package(SQLite3 REQUIRED)
+set(FANCY_SQLITE_AMALGAMATION "" CACHE PATH "Directory containing sqlite3.c and sqlite3.h")
+if(FANCY_SQLITE_AMALGAMATION)
+    enable_language(C)
+    add_library(fancy_sqlite STATIC "${FANCY_SQLITE_AMALGAMATION}/sqlite3.c")
+    target_include_directories(fancy_sqlite PUBLIC "${FANCY_SQLITE_AMALGAMATION}")
+    add_library(SQLite::SQLite3 ALIAS fancy_sqlite)
+else()
+    find_package(SQLite3 REQUIRED)
+endif()
 qt_standard_project_setup(REQUIRES 6.7)
 
 qt_add_executable(mockroom
@@ -18,6 +26,17 @@ qt_add_executable(mockroom
     src/ThemeSettings.h
 )
 set_target_properties(mockroom PROPERTIES OUTPUT_NAME fancy.ai)
+if(APPLE)
+    set_target_properties(mockroom PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_GUI_IDENTIFIER "app.fancy-ai.desktop"
+        MACOSX_BUNDLE_BUNDLE_NAME "fancy.ai"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+elseif(WIN32)
+    set_target_properties(mockroom PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_compile_options(mockroom PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+endif()
 # Shared Qt discovers QML plugins at runtime.
 if(QT6_IS_SHARED_LIBS_BUILD)
     set(fancy_qml_scan_option NO_IMPORT_SCAN)
@@ -125,14 +144,26 @@ qt_add_qml_module(mockroom
 )
 target_link_libraries(mockroom PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network SQLite::SQLite3)
 
-install(TARGETS mockroom RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES packaging/fancy.ai.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES assets/icons/fancy.ai-logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps RENAME fancy.ai.png)
-install(FILES LICENSE assets/fonts/CascadiaMono-OFL.txt assets/fonts/PixelifySans-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fancy-ai)
+if(APPLE)
+    install(TARGETS mockroom BUNDLE DESTINATION .)
+elseif(WIN32)
+    install(TARGETS mockroom RUNTIME DESTINATION .)
+else()
+    install(TARGETS mockroom RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES packaging/fancy.ai.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES assets/icons/fancy.ai-logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps RENAME fancy.ai.png)
+    install(FILES LICENSE assets/fonts/CascadiaMono-OFL.txt assets/fonts/PixelifySans-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fancy-ai)
+endif()
 
 if(BUILD_TESTING)
-    add_test(NAME startup COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/smoke-test.sh" "$<TARGET_FILE:mockroom>")
-    add_test(NAME component_gallery COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/smoke-test.sh" "$<TARGET_FILE:mockroom>" --component-gallery)
+    if(APPLE OR WIN32)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(smoke_runner "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/smoke-test.py")
+    else()
+        set(smoke_runner bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/smoke-test.sh")
+    endif()
+    add_test(NAME startup COMMAND ${smoke_runner} "$<TARGET_FILE:mockroom>")
+    add_test(NAME component_gallery COMMAND ${smoke_runner} "$<TARGET_FILE:mockroom>" --component-gallery)
     add_executable(study-logic-test tests/study-logic.cpp)
     target_link_libraries(study-logic-test PRIVATE Qt6::Qml)
     add_test(NAME study_logic COMMAND study-logic-test "${CMAKE_CURRENT_SOURCE_DIR}/qml/logic")
@@ -144,5 +175,9 @@ if(BUILD_TESTING)
     qt_add_resources(review-storage-test import_test_assets PREFIX "/qt/qml/FancyAi"
         BASE "qml/logic" FILES "qml/logic/Import.js")
     add_test(NAME review_storage COMMAND review-storage-test)
+    if(MSVC)
+        target_compile_options(study-logic-test PRIVATE /utf-8)
+        target_compile_options(review-storage-test PRIVATE /utf-8)
+    endif()
     set_tests_properties(startup component_gallery study_logic review_storage spaced_review exam_rules bulk_edit set_allocation PROPERTIES TIMEOUT 20)
 endif()
