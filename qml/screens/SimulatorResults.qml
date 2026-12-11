@@ -67,7 +67,7 @@ ScrollView {
             description: [
                 screen.result?.title || screen.controller.examTitle,
                 (screen.result?.total ?? screen.controller.questions.length) + " questions",
-                screen.sections.length ? screen.sections.length + (screen.sections.length === 1 ? " section" : " sections") : "",
+                screen.sections.length ? screen.sections.length + (screen.sections.length === 1 ? " domain" : " domains") : "",
                 screen.result?.seconds !== undefined ? screen.controller.formatClock(screen.result.seconds, false) + " elapsed" : ""
             ].filter(value => !!value).join("  ·  ")
         }
@@ -151,7 +151,7 @@ ScrollView {
                     spacing: Theme.spaceSmall
                     ExpressiveHeading {
                         visible: !screen.compact
-                        title: "Performance by section"
+                        title: "Performance by domain"
                         titleRole: "title"
                         titleSize: Theme.typeSize.title
                         symbol: 3
@@ -160,7 +160,7 @@ ScrollView {
                     ExpressiveButton {
                         visible: screen.compact
                         Layout.fillWidth: true
-                        text: "Performance by section"
+                        text: "Performance by domain"
                         symbol: 3
                         leftAligned: true
                         quiet: true
