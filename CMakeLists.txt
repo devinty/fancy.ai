@@ -90,6 +90,7 @@ set(fancy_qml_files
     qml/logic/Practice.js
     qml/logic/SetAllocation.mjs
     qml/logic/SetSelection.mjs
+    qml/logic/Classification.mjs
     qml/logic/SpacedReview.js
     qml/logic/SectionTiming.js
     qml/logic/BulkEdit.js
