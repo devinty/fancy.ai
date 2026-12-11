@@ -102,14 +102,13 @@ jobs:
           resources="$app/Contents/Resources"
           mkdir -p "$resources/licenses" dist
           cp LICENSE assets/fonts/*-OFL.txt docs/BINARY-DISTRIBUTION.md "$resources/licenses/"
-          macdeployqt "$app" "-qmldir=$PWD/qml" -always-overwrite -no-codesign
+          macdeployqt "$app" "-qmldir=$PWD/qml" -always-overwrite -codesign=-
           while IFS= read -r -d '' item; do
             if file -b "$item" | grep -q Mach-O; then
               lipo -verify_arch x86_64 arm64 "$item"
             fi
           done < <(find "$app" -type f -print0)
           lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/fancy.ai"
-          codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           ln -s /Applications build/dmg/Applications
           dmg="$PWD/dist/fancy.ai-macos-universal.dmg"
