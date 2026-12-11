@@ -28,9 +28,19 @@ function sortByDifficulty(questions, hardestFirst, difficultyRank) {
     }).map(entry => entry.question)
 }
 
+function answerKind(question) {
+    return question.answerKind ?? (question.choices.length ? Math.min(2, question.correct.length) : 0)
+}
+
 export function choiceCounts(questions) {
-    return { single: questions.filter(question => question.choices.length && question.correct.length === 1).length,
-             multi: questions.filter(question => question.choices.length && question.correct.length > 1).length }
+    let single = 0
+    let multi = 0
+    for (const question of questions) {
+        const kind = answerKind(question)
+        single += Number(kind === 1)
+        multi += Number(kind === 2)
+    }
+    return { single, multi }
 }
 
 function previewSet(questions, count, mixed, seed) {
@@ -47,8 +57,8 @@ function previewSet(questions, count, mixed, seed) {
     if (!mixed)
         return ordered.slice(0, count)
 
-    const single = ordered.find(question => question.choices.length && question.correct.length === 1)
-    const multi = ordered.find(question => question.choices.length && question.correct.length > 1)
+    const single = ordered.find(question => answerKind(question) === 1)
+    const multi = ordered.find(question => answerKind(question) === 2)
     if (count < 2 || !single || !multi)
         return []
     const selected = new Set([single, multi])
@@ -128,8 +138,8 @@ export function selectSet(questions, count, mixed, seed, allowRepeatedAnswers, f
 
     let assigned = allocate([])
     if (mixed) {
-        const isSingle = entry => entry.question.choices.length && entry.question.correct.length === 1
-        const isMulti = entry => entry.question.choices.length && entry.question.correct.length > 1
+        const isSingle = entry => answerKind(entry.question) === 1
+        const isMulti = entry => answerKind(entry.question) === 2
         const picked = Array.from(assigned.values())
         if (!picked.some(isSingle) || !picked.some(isMulti)) {
             if (picked.length < 2)
