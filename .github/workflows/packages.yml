@@ -33,7 +33,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git g++ cmake ninja-build python3 desktop-file-utils \
+            ca-certificates curl file git g++ cmake ninja-build python3 desktop-file-utils \
             libsqlite3-dev libgl-dev libegl-dev libssl3t64 qt6-base-dev qt6-declarative-dev \
             qt6-qpa-plugins qt6-wayland qt6-image-formats-plugins qt6-svg-plugins \
             qml6-module-qml qml6-module-qtcore qml6-module-qtqml qml6-module-qtqml-models \
