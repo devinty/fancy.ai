@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQml.WorkerScript
 import "Practice.js" as Practice
 import "Import.js" as QuestionImport
+import "SetAllocation.mjs" as Allocation
 
 Item {
     id: screen
@@ -61,7 +63,7 @@ Item {
 
     function switchStep(destination) {
         if (destination === 3 && !builder.ready)
-            destination = builder.pool.length ? 2 : 1
+            destination = builder.pending || builder.summary.rawEligible ? 2 : 1
         step = destination
         reached = Math.max(reached, destination)
         wizardScroll.contentY = 0
@@ -69,6 +71,7 @@ Item {
 
     function startWizard() {
         wizardOpen = true
+        builder.restartScan()
         reached = 0
         switchStep(0)
         draftBaseline = builder.draftSignature
@@ -149,7 +152,10 @@ Item {
         id: disclosure
         required property string title
         property int symbol: -1
+        property bool showChevron: false
         property alias expanded: disclosureButton.checked
+        readonly property bool detailsVisible: disclosureDetails.visible
+        signal expansionToggled(bool expanded)
         default property alias fields: details.data
         Layout.fillWidth: true
         spacing: 5
@@ -157,20 +163,30 @@ Item {
         OutlinedPillButton {
             id: disclosureButton
             Layout.fillWidth: true
-            implicitHeight: 38
+            implicitHeight: disclosure.showChevron ? Math.max(40, implicitContentHeight + 12) : 38
             text: disclosure.title
             symbol: disclosure.symbol
             checkable: true
+            onToggled: disclosure.expansionToggled(checked)
             rightPadding: 14
             contentItem: RowLayout {
-                Copy { Layout.fillWidth: true; text: disclosure.title; font: disclosureButton.font }
-                Copy { text: disclosureButton.checked ? "−" : "+"; color: screen.muted; font.pixelSize: 16 }
+                Copy { Layout.fillWidth: true; text: disclosure.title; font: disclosureButton.font; wrapMode: Text.Wrap }
+                Copy { visible: !disclosure.showChevron; text: disclosureButton.checked ? "−" : "+"; color: screen.muted; font.pixelSize: 16 }
+                Icon {
+                    visible: disclosure.showChevron
+                    destination: 57
+                    ink: screen.muted
+                    variant: "input"
+                    rotation: disclosureButton.checked ? 180 : 0
+                    Behavior on rotation { NumberAnimation { duration: screen.motion; easing.type: Easing.OutCubic } }
+                }
             }
             corners: Theme.dashboardInnerRadius
             Accessible.description: checked ? "Expanded" : "Collapsed"
         }
 
         Item {
+            id: disclosureDetails
             Layout.fillWidth: true
             implicitHeight: disclosure.expanded ? details.implicitHeight : 0
             visible: disclosure.expanded || height > 0
@@ -279,11 +295,19 @@ Item {
     }
 
     component FormRow: RowLayout {
+        id: formRow
         required property string label
+        property int labelWidth: 110
         default property alias controls: fieldArea.data
         Layout.fillWidth: true
         spacing: 8
-        Copy { visible: !!parent.label; text: parent.label; Layout.preferredWidth: 110; Layout.minimumWidth: 104 }
+        Copy {
+            visible: !!formRow.label
+            text: formRow.label
+            Layout.preferredWidth: formRow.labelWidth
+            Layout.minimumWidth: Math.min(formRow.labelWidth, 104)
+            wrapMode: Text.WordWrap
+        }
         RowLayout { id: fieldArea; Layout.fillWidth: true; spacing: 4 }
     }
 
@@ -292,6 +316,50 @@ Item {
         padding: 0
         trackWidth: 34
         trackHeight: 20
+    }
+
+    component CountInput: SpinBox {
+        to: 1000000
+        editable: true
+        implicitWidth: 126
+        implicitHeight: 40
+        font.family: Theme.dashboardFont
+        palette.button: screen.fillField
+        palette.buttonText: screen.ink
+        palette.text: screen.ink
+        background: Rectangle { color: screen.fillField; radius: Theme.dashboardInnerRadius }
+    }
+
+    component AllocationInput: RowLayout {
+        id: allocationInput
+        required property string label
+        required property int available
+        required property int target
+        required property int selected
+        readonly property int shortfall: Math.max(0, target - (builder.pending ? available : selected))
+        signal countChanged(int count)
+        Layout.fillWidth: true
+        Layout.leftMargin: Mui.spacing(1)
+        Layout.rightMargin: Mui.spacing(1)
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Copy { Layout.fillWidth: true; text: allocationInput.label; wrapMode: Text.Wrap }
+            Dim {
+                Layout.fillWidth: true
+                text: allocationInput.available + " eligible"
+                    + (allocationInput.shortfall ? " · " + allocationInput.shortfall + " short" : "")
+                color: allocationInput.shortfall ? Theme.dashboardIncorrect : screen.muted
+                wrapMode: Text.WordWrap
+            }
+        }
+        CountInput {
+            from: 0
+            value: allocationInput.target
+            Accessible.name: "Question count for " + allocationInput.label
+            Accessible.description: allocationInput.available + " eligible"
+            onValueModified: allocationInput.countChanged(value)
+        }
     }
 
     component Meter: Rectangle {
@@ -902,7 +970,6 @@ Item {
         property var marking: screen.controller.defaultMarking
         property var sectionLimits: null
         property bool untimed: false
-        property bool skipUnanswered: false
         readonly property string difficulty: difficultySelect.choice.toLowerCase()
         property var loadedFilters: ({})
         property bool preserveLoadedOrder: false
@@ -912,7 +979,7 @@ Item {
         }
 
         readonly property var source: {
-            if (!screen.wizardOpen && !sourceIds.length)
+            if (!screen.wizardOpen)
                 return []
             if (poolSelect.currentIndex === 3)
                 return screen.controller.questionsForIds(sourceIds)
@@ -922,48 +989,194 @@ Item {
                 ? screen.controller.bank.filter(item => (!picked || picked[item.uid]) && (!missed || missed.has(item.uid)))
                 : screen.controller.bank
         }
-        readonly property var examPool: source.filter(item => !examSelect.choice || item.exam === examSelect.choice)
-        readonly property var sectionPool: examPool.filter(item => !sectionSelect.choices.length || sectionSelect.choices.includes(item.section))
+        readonly property var examPool: examSelect.choice ? source.filter(item => item.exam === examSelect.choice) : source
+        readonly property var sectionPool: sectionSelect.choices.length
+            ? examPool.filter(item => sectionSelect.choices.includes(item.section)) : examPool
         readonly property string keywords: keywordField.text.trim()
-        readonly property var eligiblePool: sectionPool.filter(item => {
-            const choice = typeSelect.currentIndex
-            const match = choice === 0 || (item.choices.length && (choice === 1
-                || (choice === 2 ? item.correct.length === 1 : item.correct.length > 1)))
-            const tag = tagSelect.choice.toLowerCase()
-            return Practice.eligible(item) && match && !excluded[item.uid]
-                && (!skipUnanswered || screen.controller.hasRecordedAnswer(item))
-                && (editingId || poolSelect.currentIndex === 3 || screen.controller.keepForPractice(item))
-                && (!topicSelect.choices.length || topicSelect.choices.includes(item.topic))
-                && (!difficulty || (item.difficulty || "").toLowerCase() === difficulty)
-                && (!tag || (item.tags || []).some(value => value.toLowerCase() === tag))
+        property var sectionCounts: Object.create(null)
+        property var moduleCounts: Object.create(null)
+        property var expandedDomains: Object.create(null)
+        property var picks: []
+        property var summary: emptySummary
+        readonly property var emptySummary: ({
+            rawEligible: 0, eligible: 0, selected: 0, single: 0, multi: 0,
+            requested: 0, excluded: 0, unmatchedBlueprint: 0, domains: [], blueprint: null
         })
-        // Keep eligibility and search data independent of what is being typed.
-        readonly property var searchableQuestions: eligiblePool.map(item => ({
-            uid: item.uid, prompt: item.prompt, scenario: item.scenario,
-            section: item.section, topic: item.topic, tags: item.tags || []
-        }))
-        readonly property var pool: {
-            if (!keywords)
-                return eligiblePool
-            const ids = new Set(screen.core.setKeywordMatches(searchableQuestions, keywords))
-            return eligiblePool.filter(item => ids.has(item.uid))
-        }
-        readonly property var picks: {
-            const selected = Practice.previewSet(pool, allQuestions.checked ? pool.length : countField.value,
-                typeSelect.currentIndex === 1, shuffle && !preserveLoadedOrder ? seed : null)
-            return Practice.orderQuestions(selected, Practice.questionOrderKeys[orderSelect.currentIndex])
-        }
+        property int generation: 0
+        property int request: 0
+        property int offset: 0
+        property bool scanning: false
+        property bool pending: false
+        property string calculationError: ""
+        readonly property var criteria: ({
+            source, exam: examSelect.choice, sections: sectionSelect.choices, topics: topicSelect.choices,
+            keywords, difficulty, tag: tagSelect.choice.toLowerCase(), type: typeSelect.currentIndex,
+            excluded, savedSource: poolSelect.currentIndex === 3,
+            history: screen.controller.answerHistory, mastery: screen.controller.masteryRevisions,
+            skipMastered: screen.skipMastered, skipWrong: screen.skipPreviouslyWrong
+        })
+        onCriteriaChanged: if (screen.wizardOpen) restartScan()
+
+        readonly property int mode: countMode.currentIndex
+        readonly property bool useAll: mode === 0 && allQuestions.checked
         readonly property bool shuffle: orderSelect.currentIndex <= 0 && shuffleChoice.checked
+        readonly property var settings: ({
+            mode, exam: examSelect.choice, domainQuotas: sectionCounts, moduleQuotas: moduleCounts,
+            count: countField.value, useAll, mixed: typeSelect.currentIndex === 1,
+            seed: preserveLoadedOrder ? null : seed,
+            bankOrder: !shuffle, order: Practice.questionOrderKeys[orderSelect.currentIndex],
+            allowSimilar: repeatedAnswers.checked
+        })
+        onSettingsChanged: if (screen.wizardOpen) scheduleAllocation()
+
+        function restartScan() {
+            ++generation
+            offset = 0
+            scanning = true
+            pending = true
+            calculationError = ""
+            scanDelay.restart()
+        }
+
+        function scanBatch() {
+            const filter = criteria
+            const rows = []
+            const end = Math.min(offset + 256, filter.source.length)
+            for (let index = offset; index < end; ++index) {
+                const question = filter.source[index]
+                if ((filter.exam && question.exam !== filter.exam)
+                        || (filter.sections.length && !filter.sections.includes(question.section))
+                        || (filter.topics.length && !filter.topics.includes(question.topic))
+                        || (filter.difficulty && (question.difficulty || "").toLowerCase() !== filter.difficulty)
+                        || (filter.tag && !(question.tags || []).some(tag => tag.toLowerCase() === filter.tag))
+                        || (filter.type && (!question.choices.length || (filter.type === 2 && question.correct.length !== 1)
+                            || (filter.type === 3 && question.correct.length <= 1)))
+                        || filter.excluded[question.uid] === true || !Practice.eligible(question)
+                        || (!filter.savedSource && !screen.controller.keepForPractice(question)))
+                    continue
+                rows.push({ index, uid: question.uid, exam: question.exam || "", section: question.section || "",
+                    topic: question.topic || "", tags: question.tags || [],
+                    difficultyRank: QuestionImport.difficultyLevels.indexOf(QuestionImport.difficultyName(question.difficulty)),
+                    prompt: question.prompt || "", scenario: question.scenario || "",
+                    answers: Practice.keyed(question) && question.type !== "descriptive"
+                        ? question.correct.map(answer => String(question.choices.length ? question.choices[answer]
+                            : question.type === "numerical" ? Number(answer) : answer)) : [],
+                    choices: question.choices.length ? [true] : [], correct: question.correct.map(() => true) })
+            }
+            const matching = filter.keywords ? new Set(screen.core.setKeywordMatches(rows, filter.keywords)) : null
+            const eligible = matching ? rows.filter(row => matching.has(row.uid)) : rows
+            if (eligible.length)
+                allocationWorker.sendMessage({ generation, rows: eligible })
+            offset = end
+            scanning = offset < filter.source.length
+            if (scanning)
+                scanBatchTimer.restart()
+            else
+                scheduleAllocation()
+        }
+
+        function scheduleAllocation() {
+            ++request
+            pending = true
+            calculationError = ""
+            if (!scanning)
+                allocationDelay.restart()
+        }
+
+        function applyAllocation(message) {
+            if (!screen.wizardOpen || message.generation !== generation || message.request !== request)
+                return
+            calculationError = message.error || ""
+            if (message.error) {
+                picks = []
+                summary = emptySummary
+                console.warn("Set allocation:", message.error)
+                pending = false
+                return
+            }
+            picks = message.result.indices.map(index => criteria.source[index])
+            summary = message.result
+            pending = false
+        }
+
+        function setGroupCount(section, topic, value) {
+            const domain = topic === null
+            const original = domain ? sectionCounts : moduleCounts
+            const key = domain ? section : Allocation.moduleKey(section, topic)
+            const updated = Object.assign(Object.create(null), original)
+            if (value)
+                updated[key] = value
+            else
+                delete updated[key]
+            if (domain)
+                sectionCounts = updated
+            else
+                moduleCounts = updated
+        }
+
+        function restoreGroupCounts(saved, modules = false) {
+            const counts = Object.create(null)
+            for (const [name, count] of Object.entries(saved || {})) {
+                if (!Number.isInteger(count) || count <= 0 || count > 1000000)
+                    continue
+                if (modules) {
+                    try {
+                        const pair = JSON.parse(name)
+                        if (!Array.isArray(pair) || pair.length !== 2 || pair.some(value => typeof value !== "string"))
+                            continue
+                    } catch (error) {
+                        continue
+                    }
+                }
+                counts[name] = count
+            }
+            return counts
+        }
+
+        readonly property var domains: summary.domains
+        readonly property string domainNames: JSON.stringify(domains.map(domain => domain.name))
+        readonly property var domainsByName: {
+            const map = Object.create(null)
+            for (const domain of domains)
+                map[domain.name] = domain
+            return map
+        }
+
+        function setExpanded(name, expanded) {
+            const updated = Object.assign(Object.create(null), expandedDomains)
+            updated[name] = expanded
+            expandedDomains = updated
+        }
+
         readonly property string setName: nameField.text.trim() || keywords || "Practice set " + (screen.controller.savedSets.length + 1)
-        readonly property bool validCount: allQuestions.checked || countField.value <= pool.length
-        readonly property bool ready: validCount && picks.length > 0 && (untimed || screen.minutes > 0)
+        readonly property int requestedCount: mode === 2 || mode === 3
+            ? Object.values(mode === 2 ? sectionCounts : moduleCounts).reduce((sum, count) => sum + count, 0)
+            : useAll ? summary.eligible : countField.value
+        readonly property string countError: {
+            if (pending)
+                return ""
+            if (calculationError)
+                return "Question allocation could not be calculated. Change a filter or allocation setting to retry."
+            if (mode === 1 && !summary.blueprint)
+                return "Choose a supported exam in Question Filters to use its official blueprint."
+            if (!requestedCount)
+                return mode >= 2 ? "Enter a count for at least one " + (mode === 2 ? "domain." : "module.")
+                    : "No eligible questions match these filters."
+            if (picks.length === requestedCount)
+                return ""
+            if (typeSelect.currentIndex === 1 && !picks.length)
+                return "This allocation needs an eligible single-answer and multi-select question."
+            return "Only " + screen.formatNumber(picks.length) + " of " + screen.formatNumber(requestedCount)
+                + " requested questions fit. Adjust the counts, question filters, or similarity setting."
+        }
+        readonly property bool ready: !pending && !calculationError && picks.length > 0
+            && picks.length === requestedCount && (untimed || screen.minutes > 0)
         readonly property string draftSignature: JSON.stringify([
             nameField.text, poolSelect.currentIndex, templateIndex, keywordField.text, examSelect.selected,
             sectionSelect.selected, topicSelect.selected, tagSelect.selected, difficulty, typeSelect.currentIndex,
             orderSelect.currentIndex, countField.value, allQuestions.checked, minutesField.text, untimed, shuffleChoice.checked,
-            excluded, skipUnanswered, seed
+            mode, sectionCounts, moduleCounts, repeatedAnswers.checked, excluded, seed
         ])
-        readonly property var summary: screen.core.setsDraftSummary(pool.length, picks)
 
         function clearFilters() {
             keywordField.clear()
@@ -973,7 +1186,6 @@ Item {
             tagSelect.clearFilter()
             difficultySelect.clearFilter()
             excluded = {}
-            skipUnanswered = false
         }
 
         function reset() {
@@ -986,6 +1198,13 @@ Item {
             clearFilters()
             nameField.clear()
             countField.value = 30
+            countMode.currentIndex = 0
+            sectionCounts = Object.create(null)
+            moduleCounts = Object.create(null)
+            expandedDomains = Object.create(null)
+            picks = []
+            summary = emptySummary
+            repeatedAnswers.checked = true
             minutesField.text = "15"
             typeSelect.currentIndex = 0
             shuffleChoice.checked = true
@@ -1015,7 +1234,6 @@ Item {
             editingId = copy ? "" : set.setId
             sourceIds = set.ids.slice()
             loadedFilters = set.filters || {}
-            skipUnanswered = loadedFilters.skipUnanswered === true
             poolSelect.currentIndex = 3
             nameField.text = set.name + (copy ? " copy" : "")
             countField.value = Math.max(1, Math.min(set.ids.length, loadedFilters.count || set.ids.length))
@@ -1025,6 +1243,23 @@ Item {
             orderSelect.currentIndex = Math.max(0, Practice.questionOrderKeys.indexOf(loadedFilters.order))
             shuffleChoice.checked = orderSelect.currentIndex === 0 && !!loadedFilters.shuffle
             allQuestions.checked = loadedFilters.all ?? true
+            const savedMode = ["random", "blueprint", "domain", "module"].indexOf(loadedFilters.allocationMode)
+            countMode.currentIndex = savedMode >= 0 ? savedMode
+                : loadedFilters.countGroup === "section" ? 2 : loadedFilters.countGroup === "topic" ? 3 : 0
+            sectionCounts = restoreGroupCounts(loadedFilters.sectionCounts)
+            moduleCounts = restoreGroupCounts(loadedFilters.moduleCounts, true)
+            if (savedMode < 0 && loadedFilters.countGroup === "topic") {
+                const legacyCounts = restoreGroupCounts(loadedFilters.topicCounts)
+                const converted = Object.create(null)
+                for (const question of screen.controller.questionsForIds(sourceIds)) {
+                    if (!legacyCounts[question.topic || ""])
+                        continue
+                    const key = Allocation.moduleKey(question.section, question.topic)
+                    converted[key] = (converted[key] || 0) + 1
+                }
+                moduleCounts = converted
+            }
+            repeatedAnswers.checked = loadedFilters.allowSimilarAnswers ?? loadedFilters.allowRepeatedAnswers ?? true
             marking = set.marking || screen.controller.defaultMarking
             sectionLimits = set.sectionLimits || null
             untimed = !!set.untimed
@@ -1046,8 +1281,10 @@ Item {
                 filters: { source: poolSelect.currentIndex === 3 && loadedFilters.source ? loadedFilters.source : poolSelect.currentText,
                            exam: examSelect.choice, keywords: keywordField.text.trim(),
                            sections: sectionSelect.choices, topics: topicSelect.choices, difficulty,
-                           tag: tagSelect.choice, type: typeSelect.currentIndex, skipUnanswered,
+                           tag: tagSelect.choice, type: typeSelect.currentIndex,
                            count: countField.value, all: allQuestions.checked, shuffle, template: templateIndex,
+                           allocationMode: ["random", "blueprint", "domain", "module"][mode],
+                           sectionCounts, moduleCounts, allowSimilarAnswers: repeatedAnswers.checked,
                            order: Practice.questionOrderKeys[orderSelect.currentIndex] || "default" } }
         }
 
@@ -1083,18 +1320,54 @@ Item {
             filters.push({label: "Skip", value: "Mastered", remove: () => screen.skipChanged(false)})
         if (screen.skipPreviouslyWrong)
             filters.push({label: "Skip", value: "Previously wrong", remove: () => screen.skipWrongChanged(false)})
-        if (builder.skipUnanswered)
-            filters.push({label: "Skip", value: "Unanswered", remove: () => { builder.skipUnanswered = false }})
         if (Object.keys(builder.excluded).length)
             filters.push({label: "Excluded in preview", value: String(Object.keys(builder.excluded).length),
                           remove: () => screen.clearExclusions()})
         return filters
     }
 
-    readonly property string countText: allQuestions.checked ? "All eligible questions" : countField.value + " questions"
+    onWizardOpenChanged: if (!wizardOpen) {
+        scanDelay.stop()
+        scanBatchTimer.stop()
+        allocationDelay.stop()
+        allocationWorker.sendMessage({ generation: ++builder.generation, reset: true })
+        builder.pending = false
+    }
+
+    WorkerScript {
+        id: allocationWorker
+        source: "SetAllocationWorker.mjs"
+        onMessage: message => builder.applyAllocation(message)
+    }
+    Timer {
+        id: scanDelay
+        interval: 40
+        onTriggered: {
+            allocationWorker.sendMessage({ generation: builder.generation, reset: true })
+            builder.scanBatch()
+        }
+    }
+    Timer {
+        id: scanBatchTimer
+        interval: 1
+        onTriggered: if (!scanDelay.running && screen.wizardOpen) builder.scanBatch()
+    }
+    Timer {
+        id: allocationDelay
+        interval: 45
+        onTriggered: if (!builder.scanning && screen.wizardOpen)
+            allocationWorker.sendMessage({ generation: builder.generation, request: builder.request, settings: builder.settings })
+    }
+
+    readonly property string countText: builder.useAll
+        ? (repeatedAnswers.checked ? "All eligible questions" : "All eligible questions with distinct answers")
+        : builder.requestedCount + (builder.requestedCount === 1 ? " question" : " questions")
     readonly property string timeText: builder.untimed ? "Unlimited" : screen.minutes > 0 ? screen.minutes + " min" : "Not set"
-    readonly property string configText: countText + " · " + timeText + "\n" + orderSelect.currentText
-        + " · Shuffle " + (builder.shuffle ? "on" : "off")
+    readonly property string allocationLabel: Allocation.modes[builder.mode] || Allocation.modes[0]
+    readonly property string similarityText: repeatedAnswers.checked ? "Allowed"
+        : "Filtered · " + screen.formatNumber(builder.summary.excluded) + " excluded"
+    readonly property string configText: allocationLabel + " · " + countText + " · " + timeText
+        + "\n" + orderSelect.currentText + " · Shuffle " + (builder.shuffle ? "on" : "off")
     readonly property int otherCount: builder.summary.selected - builder.summary.single - builder.summary.multi
 
     function clearAllWizardFilters() {
@@ -1145,6 +1418,22 @@ Item {
             maximumLineCount: 3
             elide: Text.ElideRight
         }
+    }
+
+    component DistributionLine: RowLayout {
+        id: distributionLine
+        required property string caption
+        required property int count
+        Layout.fillWidth: true
+        spacing: Mui.spacing(1)
+        Copy {
+            Layout.fillWidth: true
+            text: distributionLine.caption
+            secondary: true
+            role: "body2"
+            wrapMode: Text.Wrap
+        }
+        Copy { text: screen.formatNumber(distributionLine.count); role: "body2" }
     }
 
     component WizardGroup: ExpressiveSurface {
@@ -1360,6 +1649,7 @@ Item {
             contentWidth: width
             contentHeight: wizardBody.height
             clip: true
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -1374,7 +1664,7 @@ Item {
 
                 TonalCard {
                     id: pagePanel
-                    Layout.row: screen.wide ? 0 : 1
+                    Layout.row: 0
                     Layout.column: 0
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
@@ -1511,11 +1801,10 @@ Item {
                                 spacing: 14
                                 ToggleRow { text: "Skip mastered globally"; checked: screen.skipMastered; onToggled: screen.skipChanged(checked) }
                                 ToggleRow { text: "Skip previously wrong questions"; checked: screen.skipPreviouslyWrong; onToggled: screen.skipWrongChanged(checked) }
-                                ToggleRow { text: "Skip unanswered questions"; checked: builder.skipUnanswered; onToggled: builder.skipUnanswered = checked }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                Copy { Layout.fillWidth: true; text: screen.formatNumber(builder.summary.eligible) + " eligible"; font.weight: Font.DemiBold }
+                                Copy { Layout.fillWidth: true; text: builder.pending ? "Updating eligible questions…" : screen.formatNumber(builder.summary.eligible) + " eligible"; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
                                 OutlinedPillButton {
                                     text: "Clear All"
                                     enabled: screen.activeFilters.length > 0
@@ -1543,43 +1832,160 @@ Item {
                             visible: screen.step === 2
                             Layout.fillWidth: true
                             spacing: 13
-                            WizardTitle { title: "Configuration"; detail: "Choose the set size, delivery order, and time limit." }
+                            WizardTitle { title: "Configuration"; detail: "Allocate questions, then set the order and time limit." }
+
+                            WizardGroup {
+                                title: "Question allocation"
+                                symbol: 0
+                                FormRow {
+                                    label: "Allocation mode"
+                                    labelWidth: 150
+                                    DropdownField {
+                                        id: countMode
+                                        Layout.fillWidth: true
+                                        model: Allocation.modes
+                                        Accessible.name: "Allocation mode"
+                                    }
+                                }
+                                FormRow {
+                                    label: "Question count"
+                                    labelWidth: 150
+                                    visible: builder.mode <= 1
+                                    CountInput {
+                                        id: countField
+                                        from: 1
+                                        value: 30
+                                        enabled: !builder.useAll
+                                        Accessible.name: "Question count"
+                                    }
+                                    ToggleRow { id: allQuestions; text: "Use All"; visible: builder.mode === 0 }
+                                }
+                                ToggleRow {
+                                    id: repeatedAnswers
+                                    text: "Allow similar-answer questions"
+                                    checked: true
+                                    Layout.fillWidth: true
+                                    Accessible.description: "Allow questions that test the same concept and have equivalent correct answers"
+                                }
+                                Dim {
+                                    Layout.fillWidth: true
+                                    text: builder.pending ? "Updating eligible questions…"
+                                        : screen.formatNumber(builder.summary.eligible) + " eligible · "
+                                          + screen.formatNumber(builder.summary.excluded)
+                                          + (builder.summary.excluded === 1 ? " similar question excluded" : " similar questions excluded")
+                                    wrapMode: Text.WordWrap
+                                }
+                                Dim {
+                                    Layout.fillWidth: true
+                                    visible: builder.mode === 1
+                                    text: builder.summary.blueprint ? builder.summary.blueprint.code + " · Official exam weights"
+                                        : "Supported blueprints  CLF-C02 and SAA-C03"
+                                    wrapMode: Text.WordWrap
+                                }
+                                Dim {
+                                    Layout.fillWidth: true
+                                    visible: builder.mode === 1 && builder.summary.unmatchedBlueprint > 0
+                                    text: screen.formatNumber(builder.summary.unmatchedBlueprint) + " questions outside the official domains"
+                                    wrapMode: Text.WordWrap
+                                }
+                                OutlinedPillButton {
+                                    visible: builder.mode === 1
+                                    text: builder.summary.blueprint ? "Open official exam guide" : "Choose exam"
+                                    onClicked: {
+                                        if (builder.summary.blueprint)
+                                            Qt.openUrlExternally(builder.summary.blueprint.guide)
+                                        else
+                                            screen.switchStep(1)
+                                    }
+                                }
+                                Repeater {
+                                    model: builder.mode === 1 ? builder.summary.blueprint?.domains || [] : []
+                                    RowLayout {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Copy {
+                                            Layout.fillWidth: true
+                                            text: parent.modelData.name + " · " + parent.modelData.weight + "%"
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Dim {
+                                            text: parent.modelData.requested + " needed · " + parent.modelData.available + " eligible"
+                                            color: parent.modelData.requested > parent.modelData.available
+                                                ? Theme.dashboardIncorrect : screen.muted
+                                        }
+                                    }
+                                }
+                                Repeater {
+                                    model: builder.mode >= 2 ? JSON.parse(builder.domainNames) : []
+                                    Disclosure {
+                                        id: domainGroup
+                                        required property string modelData
+                                        readonly property var domain: builder.domainsByName[modelData]
+                                        readonly property string name: modelData || "Unassigned domain"
+                                        readonly property string moduleNames: JSON.stringify(
+                                            (domain?.modules || []).map(module => module.name))
+                                        readonly property var modulesByName: {
+                                            const map = Object.create(null)
+                                            for (const module of domain?.modules || [])
+                                                map[module.name] = module
+                                            return map
+                                        }
+                                        readonly property int target: builder.mode === 2 ? builder.sectionCounts[modelData] || 0
+                                            : (domain?.modules || []).reduce((sum, module) =>
+                                                sum + (builder.moduleCounts[Allocation.moduleKey(modelData, module.name)] || 0), 0)
+                                        title: name + " · " + target + " requested · " + (domain?.available ?? 0) + " eligible"
+                                        showChevron: true
+                                        expanded: !!builder.expandedDomains[modelData]
+                                        onExpansionToggled: expanded => builder.setExpanded(modelData, expanded)
+
+                                        Loader {
+                                            Layout.fillWidth: true
+                                            active: domainGroup.expanded || domainGroup.detailsVisible
+                                            sourceComponent: ColumnLayout {
+                                                AllocationInput {
+                                                    visible: builder.mode === 2
+                                                    label: domainGroup.name
+                                                    available: domainGroup.domain?.available ?? 0
+                                                    selected: domainGroup.domain?.selected ?? 0
+                                                    target: builder.sectionCounts[domainGroup.modelData] || 0
+                                                    onCountChanged: count => builder.setGroupCount(domainGroup.modelData, null, count)
+                                                }
+                                                Repeater {
+                                                    model: builder.mode === 3 ? JSON.parse(domainGroup.moduleNames) : []
+                                                    AllocationInput {
+                                                        required property string modelData
+                                                        label: modelData || "Unassigned module"
+                                                        available: domainGroup.modulesByName[modelData]?.available ?? 0
+                                                        selected: domainGroup.modulesByName[modelData]?.selected ?? 0
+                                                        target: builder.moduleCounts[Allocation.moduleKey(domainGroup.modelData, modelData)] || 0
+                                                        onCountChanged: count => builder.setGroupCount(domainGroup.modelData, modelData, count)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Copy {
+                                    Layout.fillWidth: true
+                                    text: screen.formatNumber(builder.requestedCount) + " requested"
+                                        + (builder.pending ? "" : " · " + screen.formatNumber(builder.summary.selected) + " selected")
+                                    font.weight: Font.DemiBold
+                                    wrapMode: Text.WordWrap
+                                }
+                                Dim {
+                                    Layout.fillWidth: true
+                                    visible: !!builder.countError
+                                    text: builder.countError
+                                    color: Theme.dashboardIncorrect
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
                             GridLayout {
                                 Layout.fillWidth: true
                                 columns: width >= 660 ? 2 : 1
                                 columnSpacing: 10
                                 rowSpacing: 10
-                                WizardGroup {
-                                    title: "Question count"
-                                    symbol: 0
-                                    Layout.preferredWidth: 1
-                                    FormRow {
-                                        label: ""
-                                        SpinBox {
-                                            id: countField
-                                            from: 1
-                                            to: 1000000
-                                            value: 30
-                                            editable: true
-                                            enabled: !allQuestions.checked
-                                            Accessible.name: "Question count"
-                                            implicitWidth: 110
-                                            implicitHeight: 36
-                                            font.family: Theme.dashboardFont
-                                            palette.button: screen.fillField
-                                            palette.buttonText: screen.ink
-                                            palette.text: screen.ink
-                                            background: Rectangle { color: screen.fillField; radius: Theme.dashboardInnerRadius }
-                                        }
-                                        ToggleRow { id: allQuestions; text: "Use All" }
-                                    }
-                                    Dim {
-                                        Layout.fillWidth: true
-                                        visible: !builder.validCount
-                                        text: "Choose at most " + screen.formatNumber(builder.pool.length) + " questions, or select Use All."
-                                        wrapMode: Text.WordWrap
-                                    }
-                                }
                                 WizardGroup {
                                     title: "Question order"
                                     symbol: 21
@@ -1636,12 +2042,7 @@ Item {
                                     Dim { visible: !shuffleChoice.enabled; text: "Shuffle is available with Default order." }
                                 }
                             }
-                            Dim {
-                                Layout.fillWidth: true
-                                visible: builder.validCount && builder.pool.length > 0 && !builder.picks.length
-                                text: "A mixed set needs at least two questions, with one of each answer type."
-                                wrapMode: Text.WordWrap
-                            }
+
                         }
 
                         ColumnLayout {
@@ -1665,8 +2066,8 @@ Item {
                             Dim {
                                 Layout.fillWidth: true
                                 visible: !builder.ready
-                                text: !builder.pool.length ? "No eligible questions remain. Edit Filters to continue."
-                                    : !builder.validCount ? "Fewer questions are eligible. Edit Configuration to lower the count or use all."
+                                text: !builder.summary.rawEligible ? "No eligible questions remain. Edit Filters to continue."
+                                    : builder.countError ? builder.countError
                                     : "Review your question selection and time limit in Configuration."
                                 wrapMode: Text.WordWrap
                             }
@@ -1677,7 +2078,7 @@ Item {
                 TonalCard {
                     id: summaryCard
                     readonly property real inset: Mui.spacing(2)
-                    Layout.row: 0
+                    Layout.row: screen.wide ? 0 : 1
                     Layout.column: screen.wide ? 1 : 0
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
@@ -1714,6 +2115,31 @@ Item {
                         SummaryLine { visible: screen.step === 1; caption: "Active filters"; value: String(screen.activeFilters.length) }
                         SummaryLine { visible: screen.step === 2; caption: "Requested"; value: screen.countText }
                         SummaryLine { visible: screen.step === 2; caption: "Time limit"; value: screen.timeText }
+                        SummaryLine { visible: screen.step >= 2; caption: "Allocation"; value: screen.allocationLabel }
+                        SummaryLine { visible: screen.step >= 2; caption: "Similar answers"; value: screen.similarityText }
+                        Dim {
+                            visible: screen.step >= 2 && builder.pending
+                            Layout.fillWidth: true
+                            text: "Updating allocation…"
+                        }
+                        Repeater {
+                            model: screen.step >= 2 ? builder.domains.filter(domain => domain.selected > 0) : []
+                            ColumnLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 3
+                                DistributionLine { caption: parent.modelData.name || "Unassigned domain"; count: parent.modelData.selected }
+                                Repeater {
+                                    model: builder.mode === 3 ? parent.modelData.modules.filter(module => module.selected > 0) : []
+                                    DistributionLine {
+                                        required property var modelData
+                                        Layout.leftMargin: Mui.spacing(2)
+                                        caption: modelData.name || "Unassigned module"
+                                        count: modelData.selected
+                                    }
+                                }
+                            }
+                        }
                         Rectangle {
                             id: mixBar
                             visible: screen.step === 3 && builder.summary.selected > 0
@@ -1757,7 +2183,7 @@ Item {
                 Layout.fillWidth: true
                 visible: screen.step === 3
                 spacing: 5
-                ExpressiveButton { text: "Preview"; symbol: 0; label: screen.width < 650 ? "" : text; enabled: builder.picks.length > 0; onClicked: screen.requestedPreview() }
+                ExpressiveButton { text: "Preview"; symbol: 0; label: screen.width < 650 ? "" : text; enabled: !builder.pending && builder.picks.length > 0; onClicked: screen.requestedPreview() }
                 ExpressiveButton {
                     text: "Shuffle Again"
                     label: screen.width < 650 ? "" : text
@@ -1783,7 +2209,7 @@ Item {
                 filled: true
                 symbol: screen.step < 3 ? 22 : 12
                 implicitHeight: 50
-                enabled: screen.step === 0 || (screen.step === 1 ? builder.pool.length > 0 : builder.ready)
+                enabled: screen.step === 0 || (screen.step === 1 ? !builder.pending && builder.summary.rawEligible > 0 : builder.ready)
                 onClicked: screen.step < 3 ? screen.switchStep(screen.step + 1) : builder.save()
             }
         }
