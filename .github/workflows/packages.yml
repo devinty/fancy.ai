@@ -34,7 +34,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git g++ cmake ninja-build python3 desktop-file-utils \
-            libsqlite3-dev libgl-dev libegl-dev libssl3t64 qtpaths6 qt6-base-dev qt6-declarative-dev \
+            libsqlite3-dev libgl-dev libegl-dev libssl3t64 qt6-base-dev qt6-declarative-dev \
             qt6-qpa-plugins qt6-wayland qt6-image-formats-plugins qt6-svg-plugins \
             qml6-module-qml qml6-module-qtcore qml6-module-qtqml qml6-module-qtqml-models \
             qml6-module-qtqml-workerscript qml6-module-qtquick qml6-module-qtquick-controls \
@@ -65,7 +65,7 @@ jobs:
           curl -fsSL --retry 3 https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE -o build/tools/runtime-LICENSE
           printf '%s  %s\n' "$TOOL_SHA256" build/tools/appimagetool "$RUNTIME_SHA256" build/tools/runtime | sha256sum --check
           chmod +x build/tools/appimagetool
-          python3 scripts/build-appimage.py --qtpaths qtpaths6 --arch "$TARGET_ARCH" \
+          python3 scripts/build-appimage.py --qtpaths "$(gcc -dumpmachine)-qtpaths6" --arch "$TARGET_ARCH" \
             --appimagetool build/tools/appimagetool --runtime build/tools/runtime --runtime-license build/tools/runtime-LICENSE
           APPIMAGE_EXTRACT_AND_RUN=1 bash scripts/smoke-test.sh "build/fancy.ai-$TARGET_ARCH.AppImage"
           cp "build/fancy.ai-$TARGET_ARCH.AppImage" dist/
@@ -138,11 +138,15 @@ jobs:
             host: windows
             qt_arch: win64_msvc2022_64
             platform: x64
+            generator: Visual Studio 17 2022
+            vs_version: '[17.0,18.0)'
           - runner: windows-11-arm
             arch: arm64
             host: windows_arm64
             qt_arch: win64_msvc2022_arm64
             platform: ARM64
+            generator: Visual Studio 18 2026
+            vs_version: '[18.0,19.0)'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -157,16 +161,18 @@ jobs:
         shell: pwsh
         env:
           PLATFORM: ${{ matrix.platform }}
+          CMAKE_GENERATOR: ${{ matrix.generator }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python scripts/fetch-sqlite.py build/sqlite
-          cmake -S . -B build -G 'Visual Studio 17 2022' -A $env:PLATFORM "-DFANCY_SQLITE_AMALGAMATION=$PWD/build/sqlite"
+          cmake -S . -B build -A $env:PLATFORM "-DFANCY_SQLITE_AMALGAMATION=$PWD/build/sqlite"
           cmake --build build --config Release
           ctest --test-dir build -C Release --output-on-failure
       - name: Deploy and package MSI
         shell: pwsh
         env:
           TARGET_ARCH: ${{ matrix.arch }}
+          VS_VERSION: ${{ matrix.vs_version }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $stage = "$PWD/build/msi"
@@ -176,8 +182,9 @@ jobs:
           $exe = "$stage/fancy.ai.exe"
           windeployqt --release --qmldir "$PWD/qml" --no-translations --no-compiler-runtime $exe
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
-          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -property installationPath
-          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+          $vs = & $vswhere -latest -version $env:VS_VERSION -products '*' -property installationPath
+          if (-not $vs) { throw "Visual Studio $env:VS_VERSION was not found" }
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory -Recurse -Filter 'Microsoft.VC*.CRT' |
             Where-Object { $_.Parent.Name -eq $env:TARGET_ARCH } |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $crt) { throw "Visual C++ runtime files for $env:TARGET_ARCH were not found" }
@@ -198,10 +205,15 @@ jobs:
           $msi = "$PWD/dist/fancy.ai-windows-$env:TARGET_ARCH.msi"
           & "$PWD/build/tools/wix.exe" build packaging/fancy.ai.wxs -arch $env:TARGET_ARCH -d "Stage=$stage" -d "Version=$version" -out $msi
 
-          $extract = "$PWD/build/msi-check"
-          $arguments = '/a "{0}" /qn TARGETDIR="{1}"' -f $msi, $extract
+          $msi = (Get-Item -LiteralPath $msi -ErrorAction Stop).FullName
+          $extract = Join-Path $PWD 'build\msi-check'
+          $msiLog = Join-Path $PWD 'build\msi-extract.log'
+          $arguments = '/a "{0}" /qn /l*v "{1}" TARGETDIR="{2}"' -f $msi, $msiLog, $extract
           $result = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw "MSI extraction failed: $($result.ExitCode)" }
+          if ($result.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $msiLog) { Get-Content -LiteralPath $msiLog -Tail 100 }
+            throw "MSI extraction failed: $($result.ExitCode)"
+          }
           $installed = @(Get-ChildItem $extract -Filter fancy.ai.exe -Recurse)
           if ($installed.Count -ne 1) { throw 'Expected one application executable in the extracted MSI' }
           $env:Path = ($env:Path -split ';' | Where-Object { $_ -and $_ -notlike "$env:QT_ROOT_DIR*" }) -join ';'
