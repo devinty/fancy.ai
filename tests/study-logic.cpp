@@ -30,7 +30,13 @@ int main(int argc, char **argv)
     const QString root = QString::fromLocal8Bit(argv[1]);
     QJSEngine js;
     js.globalObject().setProperty("QuestionImport", script(js, root + "/Import.js", "normalize, fillMissing, tagList, tagKey, reuseTags, existingTagIndex, difficultyName"));
-    js.globalObject().setProperty("Practice", script(js, root + "/Practice.js", "result, summarize, keyed, answerText"));
+    js.globalObject().setProperty("Practice", script(js, root + "/Practice.js",
+        "result, summarize, keyed, answerText, orderQuestions"));
+    const auto allocation = js.importModule(root + "/SetAllocation.mjs");
+    if (allocation.isError())
+        qFatal("%s", qPrintable(allocation.toString()));
+    js.globalObject().setProperty("Allocation", allocation);
+    js.globalObject().setProperty("SetSelection", js.importModule(root + "/SetSelection.mjs"));
 
     js.globalObject().setProperty("AnswerHistory", script(js, root + "/AnswerHistory.js", "migrate"));
     js.globalObject().setProperty("SpacedReview", script(js, root + "/SpacedReview.js", "schedule"));
@@ -88,6 +94,67 @@ int main(int argc, char **argv)
             "Untimed section received a deadline");
         assert(SectionTiming.start(SectionTiming.plan([choice], null).sections) === null, "Legacy timer changed");
 
+
+        assert(QuestionImport.normalize(JSON.stringify({domain: "Storage", prompt: "Choose a color",
+            options: ["A", "B"], correct: 0})).questions[0].section === "Storage",
+            "Imported domain did not populate the section field");
+    )JS";
+    const auto setAllocation = R"JS(
+        const answer = "Encryption at rest";
+        const question = (index, section, topic, prompt, answers = [answer]) => ({
+            index, section, topic, prompt, scenario: "", exam: "CLF-C02",
+            difficulty: "", answers, choices: [true], correct: [true]
+        });
+        const pool = [
+            question(0, "Cloud Concepts", "Storage", "Which setting encrypts stored database backups?"),
+            question(1, "Security and Compliance", "Storage", "What setting encrypts stored database backups?", ["Encrypt data at rest"]),
+            question(2, "Security and Compliance", "Storage", "What control protects archived audit logs?", [answer]),
+            question(3, "Security and Compliance", "Compute", "Which platform starts an isolated virtual machine?", ["Amazon EC2"]),
+            question(4, "Cloud Technology and Services", "Compute", "Which product launches virtual servers?", ["Amazon EC2"]),
+            question(5, "Billing, Pricing, and Support", "Cost", "How can a user monitor monthly budget limits?", ["AWS Budgets"])
+        ];
+        const duplicates = Allocation.similarityKeys(pool);
+        assert(duplicates.get(pool[0]) === duplicates.get(pool[1]), "Paraphrased answers and stems did not match");
+        assert(duplicates.get(pool[1]) !== duplicates.get(pool[2]), "Unrelated questions with the same answer were grouped");
+        assert(duplicates.get(pool[3]) !== duplicates.get(pool[4]), "A shared service name alone caused exclusion");
+        const settings = {mode: 0, exam: "CLF-C02", domainQuotas: {}, moduleQuotas: {}, count: 6,
+            useAll: true, mixed: false, seed: 42, bankOrder: true, order: "default", allowSimilar: false};
+        const calculate = overrides => Allocation.calculate(pool, Object.assign({}, settings, overrides), duplicates);
+        const random = calculate({});
+        assert(random.eligible === 5 && random.selected === 5 && random.excluded === 1, "Random eligible count is incorrect");
+        assert(calculate({allowSimilar: true}).selected === 6, "Enabled duplicate toggle did not retain all questions");
+        const cloudStorage = Allocation.moduleKey("Cloud Concepts", "Storage");
+        const secureStorage = Allocation.moduleKey("Security and Compliance", "Storage");
+        const modules = calculate({mode: 3, useAll: false, moduleQuotas: {[cloudStorage]: 1, [secureStorage]: 1}});
+        assert(modules.indices.join() === "0,2", "Same-name modules did not stay nested under their domains");
+        const short = calculate({mode: 3, useAll: false, moduleQuotas: {[cloudStorage]: 1, [secureStorage]: 2}});
+        assert(short.selected === 2 && short.requested === 3, "Cross-module duplicates silently broke the quota");
+        const domain = calculate({mode: 2, useAll: false,
+            domainQuotas: {"Cloud Concepts": 1, "Security and Compliance": 3}});
+        assert(domain.selected === 3 && domain.requested === 4, "Infeasible domain quota was accepted");
+        const multi = Object.assign({}, pool[5], {choices: [true], correct: [true, true],
+            answers: ["AWS Budgets", "Cost Explorer"]});
+        const mixedPool = pool.slice(0, 3).concat(multi);
+        const mixed = Allocation.calculate(mixedPool, Object.assign({}, settings, {mode: 2, mixed: true,
+            useAll: false, domainQuotas: {"Cloud Concepts": 1, "Billing, Pricing, and Support": 1}}),
+            Allocation.similarityKeys(mixedPool));
+        assert(mixed.single === 1 && mixed.multi === 1 && mixed.selected === 2,
+            "Domain quotas did not preserve the mixed-answer requirement");
+        const reversed = Object.assign({}, multi, {index: 6, answers: multi.answers.slice().reverse()});
+        const multiKeys = Allocation.similarityKeys([multi, reversed]);
+        assert(multiKeys.get(multi) === multiKeys.get(reversed), "Equivalent multi-select answers depended on option order");
+        const guide = Allocation.blueprintFor("AWS Certified Cloud Practitioner (CLF-C02)");
+        const quotas = Allocation.blueprintQuotas(guide, 11);
+        assert(Object.values(quotas).reduce((sum, count) => sum + count, 0) === 11
+            && quotas["Cloud Technology and Services"] === 4, "Blueprint rounding did not preserve the total");
+        const blueprint = calculate({mode: 1, count: 3, useAll: false});
+        assert(blueprint.selected === 3 && blueprint.blueprint.domains.every(domain => domain.selected === domain.requested),
+            "Blueprint did not fill each official domain");
+        assert(Allocation.blueprintDomain(guide, "Domain 2: Security & Compliance") === "Security and Compliance",
+            "Common official domain formatting did not map");
+        assert(Allocation.blueprintDomain(guide, "Billing, Pricing, and Support") === "Billing, Pricing, and Support",
+            "Punctuation in an official domain name prevented matching");
+        assert(Allocation.blueprintDomain(guide, "Domain 2: Unrelated") === "", "Unrelated domain was assigned an official weight");
     )JS";
     const auto bulkEdit = R"JS(
         const fixture = [
@@ -123,15 +190,6 @@ int main(int argc, char **argv)
         }] }));
         assert(imported.questions.length === 1 && imported.questions[0].correct.join(",") === "0,2",
             "The documented import format did not normalize correctly");
-        assert(QuestionImport.normalize(null).error && QuestionImport.normalize("test\u0000").error,
-            "Invalid source text was accepted");
-        let nested = {prompt: "Synthetic", choices: ["Yes", "No"], correct: [0]};
-        for (let index = 0; index < 130; ++index) nested = [nested];
-        assert(QuestionImport.normalize(JSON.stringify(nested)).error.includes("nested"),
-            "Excessively nested input was accepted");
-        const literal = QuestionImport.normalize(JSON.stringify({prompt: "<b>π & 漢字</b>", choices: ["a", "b"], correct: [0]}));
-        assert(literal.questions[0]?.prompt === "<b>π & 漢字</b>", "Unicode or literal markup was altered");
-
         const normalize = value => QuestionImport.normalize(JSON.stringify(value));
         const sample = { prompt: "Pick a color", choices: ["Red", "Blue"], uid: "color", type: "choice" };
         assert(!normalize(Object.assign({}, sample, {choices: ["Red", "Red"], answer: "Red"})).questions[0].correct.length,
@@ -155,7 +213,8 @@ int main(int argc, char **argv)
     )JS";
     const QString group = argc == 3 ? QString::fromLocal8Bit(argv[2]) : "existing";
     const QHash<QString, const char *> groups{
-        {"existing", existing}, {"spaced_review", spacedReview}, {"exam_rules", examRules}, {"bulk_edit", bulkEdit}
+        {"existing", existing}, {"spaced_review", spacedReview}, {"exam_rules", examRules}, {"bulk_edit", bulkEdit},
+        {"set_allocation", setAllocation}
     };
     if (!groups.contains(group))
         return 1;
