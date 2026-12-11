@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 Canvas {
     id: chart
@@ -26,7 +27,7 @@ Canvas {
             return
         const maximum = Math.max(5, ...entries.map(entry => entry.value))
         const step = Math.max(1, Math.ceil(maximum / 4 / (maximum > 10 ? 5 : 1)) * (maximum > 10 ? 5 : 1))
-        ctx.font = "11px " + Theme.dashboardFont
+        ctx.font = Theme.typeSize.caption + "px " + Theme.dashboardFont
         ctx.textBaseline = "middle"
         ctx.textAlign = "right"
         ctx.lineWidth = 1
@@ -83,6 +84,15 @@ Canvas {
             start = next
         }
     }
+
+    HoverHandler { id: plotHover }
+    readonly property int hoveredBar: plotHover.hovered && kind === "bars" && plotHover.point.position.x >= 30
+        && plotHover.point.position.x < width - 7
+        ? Math.floor((plotHover.point.position.x - 30) * entries.length / Math.max(1, width - 37)) : -1
+    ToolTip.visible: hoveredBar >= 0 && hoveredBar < entries.length
+    ToolTip.delay: 200
+    ToolTip.text: hoveredBar >= 0 && hoveredBar < entries.length
+        ? entries[hoveredBar].label + " · " + entries[hoveredBar].value + " questions" : ""
 
     onPaint: {
         const ctx = getContext("2d")
