@@ -1,4 +1,5 @@
 import { selectSet, orderQuestions, choiceCounts } from "./SetSelection.mjs"
+import { compare, needsReview, moduleKey } from "./Classification.mjs"
 
 export const modes = ["Random", "Exam Blueprint", "Custom by Domain", "Custom by Module"]
 const blueprints = [
@@ -12,9 +13,7 @@ const blueprints = [
                 ["Design High-Performing Architectures", 24], ["Design Cost-Optimized Architectures", 20]] }
 ]
 
-export function moduleKey(section, topic) {
-    return JSON.stringify([section || "", topic || ""])
-}
+export { moduleKey }
 
 export function blueprintFor(exam) {
     const value = (exam || "").trim().toLowerCase().replace(/[–—]/g, "-")
@@ -76,9 +75,22 @@ function overlap(a, b) {
 }
 
 function criticalTerms(text, tokens) {
-    return JSON.stringify([(String(text).match(/[+-]?\d+(?:[.,]\d+)?/g) || []).sort(),
+    const content = String(text)
+    const route = content.match(/\bfrom\s+(.+?)\s+to\s+([^.!?;]+)/i)
+    return JSON.stringify([content.match(/[+-]?\d+(?:[.,]\d+)?/g) || [],
         tokens.filter(word => ["negative", "except", "least", "only", "without", "increase", "decrease",
-                               "enable", "disable", "before", "after"].includes(word))])
+                               "enable", "disable", "before", "after"].includes(word)),
+        route ? [terms(route[1]), terms(route[2])] : []])
+}
+
+function indexConcept(postings, entry) {
+    for (const term of entry.concept) {
+        if (!postings.has(term))
+            postings.set(term, [])
+        const matches = postings.get(term)
+        if (matches.length < 128)
+            matches.push(entry)
+    }
 }
 
 export function similarityKeys(questions) {
@@ -91,8 +103,8 @@ export function similarityKeys(questions) {
         const prompt = question.prompt + " " + question.scenario
         const concept = terms(prompt)
         const stem = terms(question.prompt)
-        const normalizedPrompt = prompt.trim().toLowerCase().replace(/\s+/g, " ")
-        if (concept.length < 2 || !question.prompt.trim())
+        const normalizeSpacing = text => text.trim().toLowerCase().replace(/\s+/g, " ")
+        if (!question.prompt.trim())
             continue
         const answers = question.answers.map(answer => {
             const words = terms(answer)
@@ -100,20 +112,27 @@ export function similarityKeys(questions) {
                 words, critical: criticalTerms(answer, words) }
         }).sort((a, b) => a.words.join(" ").localeCompare(b.words.join(" ")) || a.exact.localeCompare(b.exact))
         const exam = blueprintFor(question.exam)?.code || normalized(question.exam)
-        const critical = criticalTerms(prompt, concept)
-        const fingerprint = JSON.stringify([exam, normalizedPrompt, answers.map(answer => answer.exact)])
+        const critical = JSON.stringify([criticalTerms(question.prompt, stem),
+            criticalTerms(question.scenario, terms(question.scenario))])
+        const partition = JSON.stringify([exam, answers.length, critical])
+        const fingerprint = JSON.stringify([partition, normalizeSpacing(question.prompt),
+            normalizeSpacing(question.scenario), answers.map(answer => answer.exact),
+            concept.length < 2 ? [question.section, question.topic] : null])
         let representative = fingerprints.get(fingerprint)
-        if (!representative) {
+        if (!representative && concept.length >= 2) {
+            const bucket = buckets.get(partition)
             const candidates = new Map()
-            const keys = concept.map(term => JSON.stringify([exam, answers.length, term]))
-            for (const key of keys) {
-                // Common terms do not need an unbounded posting list.
-                for (const entry of buckets.get(key) || [])
-                    candidates.set(entry, (candidates.get(entry) || 0) + 1)
+            if (bucket?.postings) {
+                for (const term of concept) {
+                    for (const entry of bucket.postings.get(term) || [])
+                        candidates.set(entry, (candidates.get(entry) || 0) + 1)
+                }
+            } else if (bucket) {
+                candidates.set(bucket.first, concept.filter(term => bucket.first.concept.includes(term)).length)
             }
             for (const [entry, common] of candidates) {
                 const conceptThreshold = Math.max(2, Math.ceil(0.74 * Math.max(concept.length, entry.concept.length)))
-                if (critical !== entry.critical || common < conceptThreshold
+                if (common < conceptThreshold
                         || (Math.max(stem.length, entry.stem.length) > 0 && overlap(stem, entry.stem) < 0.7))
                     continue
                 if (answers.every((answer, index) => {
@@ -126,19 +145,23 @@ export function similarityKeys(questions) {
                 }
             }
             if (!representative) {
-                representative = question
-                const entry = { question, concept, stem, critical, answers }
-                for (const key of keys) {
-                    if (!buckets.has(key))
-                        buckets.set(key, [])
-                    const bucket = buckets.get(key)
-                    if (bucket.length < 128)
-                        bucket.push(entry)
+                const entry = { question, concept, stem, answers }
+                if (!bucket) {
+                    buckets.set(partition, { first: entry })
+                } else {
+                    if (!bucket.postings) {
+                        bucket.postings = new Map()
+                        indexConcept(bucket.postings, bucket.first)
+                        bucket.first = null
+                    }
+                    indexConcept(bucket.postings, entry)
                 }
             }
-            fingerprints.set(fingerprint, representative)
         }
-        groups.set(question, representative)
+        representative = representative || question
+        fingerprints.set(fingerprint, representative)
+        if (question !== representative)
+            groups.set(question, representative)
     }
     return groups
 }
@@ -215,12 +238,13 @@ export function calculate(pool, settings, duplicates) {
         }
     }
     const mix = choiceCounts(ordered)
-    const byName = (a, b) => a.name.localeCompare(b.name)
+    const byName = (a, b) => compare(a.name, b.name)
     return {
         indices: ordered.map(question => question.index), requested, rawEligible: pool.length,
         eligible: totalEligible, selected: ordered.length, single: mix.single, multi: mix.multi,
         excluded: available.length - totalEligible,
         unmatchedBlueprint: blueprint ? pool.length - candidates.length : 0,
+        classificationReview: pool.filter(question => needsReview(question.section, question.topic)).length,
         domains: Array.from(rows.domains.values(), domain => ({
             name: domain.name, available: domain.keys.size, selected: domain.selected,
             modules: Array.from(domain.modules.values(), module => ({
