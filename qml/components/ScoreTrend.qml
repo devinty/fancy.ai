@@ -8,7 +8,7 @@ Item {
     property int pinnedIndex: -1
     readonly property var guides: [100, 50, 0]
     readonly property int leftInset: 42
-    readonly property int rightInset: 11
+    readonly property int rightInset: 16
     readonly property int verticalInset: 12
     readonly property real plotWidth: Math.max(0, width - leftInset - rightInset)
     readonly property real plotHeight: Math.max(0, height - 2 * verticalInset)
