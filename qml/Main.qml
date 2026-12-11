@@ -1964,7 +1964,6 @@ ApplicationWindow {
             case "search": app.mode = 0; Qt.callLater(() => bankWorkspace?.focusSearch()); break
             case "studio": studioDialog.open(); break
             case "submit": confirmation.open(); break
-            case "preview": preferences.dashboardDataMode = app.previewDashboard ? 0 : 1; break
             }
         }
 
@@ -2548,7 +2547,7 @@ ApplicationWindow {
         id: diagnosticsPanel
         sourceComponent: Panel {
             id: panel
-            title: "Storage & diagnostics"
+            title: "Support & reference"
             width: Math.min(app.width - 36, 540)
             body: ColumnLayout {
                 spacing: 10
@@ -2560,6 +2559,14 @@ ApplicationWindow {
                     readOnly: true
                     text: diagnosticLogPath || "Logging to the terminal"
                     Accessible.name: "Log file"
+                }
+                Copy { Layout.fillWidth: true; text: "Reference data" }
+                Action {
+                    text: app.previewDashboard ? "Use my study data" : "Show reference preview"
+                    onClicked: {
+                        preferences.dashboardDataMode = app.previewDashboard ? 0 : 1
+                        panel.close()
+                    }
                 }
             }
 
@@ -2718,7 +2725,7 @@ ApplicationWindow {
         title: "Bulk edit questions"
         property var selected: []
         readonly property var operations: ["topic", "addTags", "removeTags", "difficulty", "section"]
-        readonly property var operationLabels: ["Change topic", "Add tags", "Remove tags", "Change difficulty", "Change exam section"]
+        readonly property var operationLabels: ["Change module", "Add tags", "Remove tags", "Change difficulty", "Change domain"]
         readonly property string operation: operations[bulkOperation.currentIndex] || ""
         readonly property var preview: visible
             ? BulkEdit.preview(app.bank, selected, operation,
@@ -3079,7 +3086,8 @@ ApplicationWindow {
                 Layout.preferredHeight: 300
                 clip: true
                 spacing: 5
-                model: setWorkspace?.picks ?? []
+                model: setPreview.visible ? setWorkspace?.picks ?? [] : []
+                reuseItems: true
                 ScrollBar.vertical: ScrollBar {}
                 delegate: Surface {
                     id: draftQuestion
@@ -3195,18 +3203,58 @@ ApplicationWindow {
         }
     }
 
+    component SetOptionGroup: ExpressiveSurface {
+        id: group
+        required property string label
+        property alias expanded: heading.checked
+        default property alias fields: contents.data
+        Layout.fillWidth: true
+        implicitHeight: rows.implicitHeight + 16
+        role: "nested"
+        followOpacity: false
+        radius: Theme.dashboardInnerRadius
+
+        ColumnLayout {
+            id: rows
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 8
+            spacing: 8
+            ExpressiveButton {
+                id: heading
+                Layout.fillWidth: true
+                leftAligned: true
+                checkable: true
+                text: group.label
+                Accessible.description: checked ? "Expanded" : "Collapsed"
+                symbol: checked ? 16 : 57
+            }
+            ColumnLayout {
+                id: contents
+                visible: heading.checked
+                Layout.fillWidth: true
+                Layout.margins: 6
+                spacing: 8
+            }
+        }
+    }
+
     Panel {
         id: setEditor
-        property int setIndex: -1
+        property string setId: ""
         property var sectionNames: []
         property var originalLimits: {}
-        width: Math.min(app.width - 36, 460)
+        width: Math.min(app.width - 36, 780)
+        height: Math.min(implicitHeight, app.height * 0.88)
         title: "Edit set and marking"
 
         function edit(index) {
             const set = app.savedSets[index]
+            if (!set)
+                return
             const rules = set.marking || app.defaultMarking
-            setIndex = index
+            setId = set.setId
             editSetName.text = set.name
             editSetMinutes.text = String(set.minutes)
             pointsCorrect.text = String(rules.correct)
@@ -3214,85 +3262,130 @@ ApplicationWindow {
             pointsBlank.text = String(rules.blank)
             originalLimits = set.sectionLimits || {}
             sectionNames = Array.from(new Set(app.questionsForIds(set.ids).map(question => question.section || "")
-                .concat(Object.keys(originalLimits))))
+                .concat(Object.keys(originalLimits)))).sort(Practice.compareClassification)
+            generalSetOptions.expanded = true
+            markingSetOptions.expanded = false
+            timingSetOptions.expanded = false
             sectionLimitsError.text = ""
             open()
         }
 
-        body: ColumnLayout {
-            spacing: 9
-            Field { id: editSetName; Layout.fillWidth: true; placeholderText: "Set name" }
-            RowLayout {
-                Copy { Layout.fillWidth: true; text: "Time limit (minutes)" }
-                Field {
-                    id: editSetMinutes
-                    Layout.preferredWidth: 112
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    readonly property double minutes: clocks.minutesValue(text)
-                    Accessible.name: "Time limit in minutes"
+        function saveOptions() {
+            const set = app.savedSets.find(item => item.setId === setId)
+            if (!set)
+                return
+            const limits = Object.create(null)
+            for (let index = 0; index < sectionLimitFields.count; ++index) {
+                const row = sectionLimitFields.itemAt(index)
+                if (!row.input.text.trim())
+                    continue
+                const minutes = Number(row.input.text)
+                if (!row.input.acceptableInput || minutes <= 0) {
+                    sectionLimitsError.text = "Enter domain limits greater than zero, up to 1440 minutes."
+                    timingSetOptions.expanded = true
+                    row.input.forceActiveFocus()
+                    Qt.callLater(() => {
+                        const scroll = setEditor.contentItem.contentItem
+                        const top = row.input.mapToItem(scroll.contentItem, 0, 0).y
+                        scroll.contentY = Math.max(0, Math.min(top - 10, scroll.contentHeight - scroll.height))
+                    })
+                    return
                 }
+                limits[row.modelData] = minutes
             }
-            Copy { text: "Points awarded for a correct answer" }
-            Field { id: pointsCorrect; Layout.fillWidth: true; validator: DoubleValidator { bottom: 0; top: 1000; locale: "C" } }
-            Copy { text: "Points deducted for an incorrect answer" }
-            Field { id: pointsWrong; Layout.fillWidth: true; validator: DoubleValidator { bottom: 0; top: 1000; locale: "C" } }
-            Copy { text: "Points awarded for an unanswered question" }
-            Field { id: pointsBlank; Layout.fillWidth: true; validator: DoubleValidator { bottom: -1000; top: 1000; locale: "C" } }
-            Copy { Layout.fillWidth: true; visible: setEditor.sectionNames.length > 0; text: "Section time limits in minutes (optional)" }
-            Repeater {
-                id: sectionLimitFields
-                model: setEditor.sectionNames
-                RowLayout {
-                    required property string modelData
-                    property alias input: sectionLimitInput
+            const updated = Object.assign({}, set, {
+                name: editSetName.text.trim(), minutes: editSetMinutes.minutes,
+                sectionLimits: Object.keys(limits).length ? limits : undefined,
+                marking: { correct: Number(pointsCorrect.text), wrong: Number(pointsWrong.text), blank: Number(pointsBlank.text) }
+            })
+            if (app.saveSetDraft(updated))
+                close()
+        }
+
+        onOpened: {
+            contentItem.contentItem.contentY = 0
+            editSetName.forceActiveFocus(Qt.PopupFocusReason)
+        }
+
+        body: ColumnLayout {
+            spacing: 10
+            SetOptionGroup {
+                id: generalSetOptions
+                label: "General settings"
+                Field { id: editSetName; Layout.fillWidth: true; placeholderText: "Set name"; Accessible.name: "Set name" }
+            }
+            SetOptionGroup {
+                id: markingSetOptions
+                label: "Marking rules"
+                GridLayout {
                     Layout.fillWidth: true
-                    Copy { Layout.fillWidth: true; text: modelData || "Uncategorized" }
-                    Field {
-                        id: sectionLimitInput
-                        text: Object.prototype.hasOwnProperty.call(setEditor.originalLimits, modelData)
-                            ? String(setEditor.originalLimits[modelData]) : ""
-                        Layout.preferredWidth: 120
-                        placeholderText: "No limit"
-                        Accessible.name: (modelData || "Uncategorized") + " time limit in minutes"
-                        validator: DoubleValidator { bottom: 0; top: 1440; decimals: 3; locale: "C"; notation: DoubleValidator.StandardNotation }
+                    columns: width > 410 ? 3 : 1
+                    columnSpacing: 12
+                    rowSpacing: 8
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Copy { Layout.fillWidth: true; text: "Correct answer" }
+                        Field { id: pointsCorrect; Layout.fillWidth: true; Accessible.name: "Points for a correct answer"; validator: DoubleValidator { bottom: 0; top: 1000; locale: "C" } }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Copy { Layout.fillWidth: true; text: "Incorrect deduction" }
+                        Field { id: pointsWrong; Layout.fillWidth: true; Accessible.name: "Points deducted for an incorrect answer"; validator: DoubleValidator { bottom: 0; top: 1000; locale: "C" } }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Copy { Layout.fillWidth: true; text: "Unanswered" }
+                        Field { id: pointsBlank; Layout.fillWidth: true; Accessible.name: "Points for an unanswered question"; validator: DoubleValidator { bottom: -1000; top: 1000; locale: "C" } }
                     }
                 }
             }
-            Copy { id: sectionLimitsError; Layout.fillWidth: true; visible: text.length > 0 }
-
+            SetOptionGroup {
+                id: timingSetOptions
+                label: "Time limits"
+                RowLayout {
+                    Layout.fillWidth: true
+                    Copy { Layout.fillWidth: true; text: "Total time limit (minutes)" }
+                    Field {
+                        id: editSetMinutes
+                        Layout.preferredWidth: 112
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        readonly property double minutes: clocks.minutesValue(text)
+                        Accessible.name: "Total time limit in minutes"
+                    }
+                }
+                Copy { Layout.fillWidth: true; visible: setEditor.sectionNames.length > 0; text: "Optional domain limits (minutes)" }
+                Repeater {
+                    id: sectionLimitFields
+                    model: setEditor.sectionNames
+                    RowLayout {
+                        required property string modelData
+                        property alias input: sectionLimitInput
+                        Layout.fillWidth: true
+                        Copy { Layout.fillWidth: true; text: modelData || "Unassigned domain"; wrapMode: Text.Wrap }
+                        Field {
+                            id: sectionLimitInput
+                            text: Object.prototype.hasOwnProperty.call(setEditor.originalLimits, modelData)
+                                ? String(setEditor.originalLimits[modelData]) : ""
+                            Layout.preferredWidth: 112
+                            placeholderText: "No limit"
+                            Accessible.name: (modelData || "Unassigned domain") + " time limit in minutes"
+                            validator: DoubleValidator { bottom: 0; top: 1440; decimals: 3; locale: "C"; notation: DoubleValidator.StandardNotation }
+                        }
+                    }
+                }
+                Copy { id: sectionLimitsError; Layout.fillWidth: true; visible: !!text; color: app.danger; wrapMode: Text.Wrap }
+            }
         }
 
         footer: ExpressiveActions {
-            Action { glyph: 7; text: "Remove set"; onClicked: deleteSetDialog.open() }
+            Action { id: removeSetButton; glyph: 7; text: "Remove set"; onClicked: deleteSetDialog.open() }
+            Action { text: "Cancel"; onClicked: setEditor.close() }
             Action {
                 text: "Save"
                 primary: true
-                enabled: editSetName.text.trim().length > 0 && editSetMinutes.minutes > 0 && pointsCorrect.acceptableInput
+                enabled: !!editSetName.text.trim() && editSetMinutes.minutes > 0 && pointsCorrect.acceptableInput
                          && pointsWrong.acceptableInput && pointsBlank.acceptableInput
-            onClicked: {
-                const entries = []
-                for (let index = 0; index < sectionLimitFields.count; ++index) {
-                    const row = sectionLimitFields.itemAt(index)
-                    if (!row.input.text.trim())
-                        continue
-                    const minutes = Number(row.input.text)
-                    if (!row.input.acceptableInput || minutes <= 0) {
-                        sectionLimitsError.text = "Enter section limits greater than zero, up to 1440 minutes."
-                        row.input.forceActiveFocus()
-                        return
-                    }
-                    entries.push([row.modelData, minutes])
-                }
-                const limits = Object.fromEntries(entries)
-                const updated = app.savedSets.slice()
-                updated[setEditor.setIndex] = Object.assign({}, updated[setEditor.setIndex], {
-                    name: editSetName.text.trim(), minutes: editSetMinutes.minutes,
-                    sectionLimits: Object.keys(limits).length ? limits : undefined,
-                    marking: { correct: Number(pointsCorrect.text), wrong: Number(pointsWrong.text), blank: Number(pointsBlank.text) }
-                })
-                if (app.saveSetDraft(updated[setEditor.setIndex]))
-                    setEditor.close()
-            }
+                onClicked: setEditor.saveOptions()
             }
         }
     }
@@ -3300,12 +3393,17 @@ ApplicationWindow {
     Panel {
         id: deleteSetDialog
         title: "Remove this saved set?"
-        width: 350
+        width: Math.min(app.width - 36, 410)
+        z: setEditor.z + 1
         footer: ConfirmationButtons { dialog: deleteSetDialog; label: "Remove set" }
         body: Copy { text: "Its questions stay in your question bank." }
+        onClosed: Qt.callLater(() => {
+            if (setEditor.visible && !deleteSetDialog.visible)
+                removeSetButton.forceActiveFocus(Qt.PopupFocusReason)
+        })
         onAccepted: {
             const previous = app.savedSets
-            app.savedSets = previous.filter((item, index) => index !== setEditor.setIndex)
+            app.savedSets = previous.filter(item => item.setId !== setEditor.setId)
             if (app.persistEdit({savedSets: previous}))
                 setEditor.close()
         }
@@ -3323,7 +3421,7 @@ ApplicationWindow {
                 Select {
                     id: mistakeSection
                     Layout.fillWidth: true
-                    model: ["All sections"].concat(Array.from(new Set(app.allWrong.map(item => item.section))))
+                    model: ["All domains"].concat(Array.from(new Set(app.allWrong.map(item => item.section))))
                 }
                 Select { id: mistakeSort; model: ["Most missed", "Most time spent"] }
             }
@@ -4069,8 +4167,8 @@ ApplicationWindow {
                 }
                 Copy { text: "Exam" }
                 Field { id: draftExam; Layout.fillWidth: true; readOnly: app.enrichmentBusy || !importFields.missing.includes("exam"); placeholderText: "Exam name" }
-                Copy { text: "Topic" }
-                Field { id: draftTopic; Layout.fillWidth: true; readOnly: app.enrichmentBusy || !importFields.missing.includes("topic"); placeholderText: "Topic" }
+                Copy { text: "Module" }
+                Field { id: draftTopic; Layout.fillWidth: true; readOnly: app.enrichmentBusy || !importFields.missing.includes("topic"); placeholderText: "Module" }
                 Copy { text: "Classification" }
                 RowLayout {
                     Layout.fillWidth: true
@@ -4078,8 +4176,8 @@ ApplicationWindow {
                         id: draftSection
                         Layout.fillWidth: true
                         readOnly: app.enrichmentBusy || !importFields.missing.includes("section")
-                        placeholderText: "Section"
-                        Accessible.name: "Section"
+                        placeholderText: "Domain"
+                        Accessible.name: "Domain"
                     }
                     Field {
                         id: draftDifficulty
@@ -4206,7 +4304,7 @@ ApplicationWindow {
         readonly property var fillFields: [
             {key:"choices", title:"Answer choices"}, {key:"answer", title:"Correct answer"},
             {key:"explanation", title:"Explanation"}, {key:"exam", title:"Exam"},
-            {key:"section", title:"Section"}, {key:"topic", title:"Topic"},
+            {key:"section", title:"Domain"}, {key:"topic", title:"Module"},
             {key:"difficulty", title:"Difficulty"}, {key:"tags", title:"Tags"}
         ]
         property var selectedFields: fillFields.map(field => field.key)
