@@ -1,5 +1,6 @@
 """Launch the native binary with an isolated database and inspect its startup log."""
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -9,17 +10,22 @@ from tempfile import TemporaryDirectory
 
 
 def main():
-    program = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platform", default="offscreen", help="Qt platform plugin to test")
+    parser.add_argument("program", type=Path)
+    parser.add_argument("program_args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    program = args.program.resolve()
     with TemporaryDirectory() as directory:
         root = Path(directory)
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
-        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+        env = dict(os.environ, QT_QPA_PLATFORM=args.platform, QT_QUICK_BACKEND="software",
                    FANCY_SMOKE_DIRECTORY=directory, XDG_RUNTIME_DIR=str(runtime),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
         try:
-            result = subprocess.run([str(program), "--smoke-test", *sys.argv[2:]], env=env,
+            result = subprocess.run([str(program), "--smoke-test", *args.program_args], env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, encoding="utf-8", errors="replace", timeout=15)
         except subprocess.TimeoutExpired as error:

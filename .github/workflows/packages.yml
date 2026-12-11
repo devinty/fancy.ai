@@ -117,7 +117,7 @@ jobs:
           mount=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
-          python3 scripts/smoke-test.py "$mount/fancy.ai.app/Contents/MacOS/fancy.ai"
+          python3 scripts/smoke-test.py --platform cocoa "$mount/fancy.ai.app/Contents/MacOS/fancy.ai"
           (cd dist && shasum -a 256 -- *.dmg > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
